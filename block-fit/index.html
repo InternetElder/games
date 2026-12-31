@@ -281,11 +281,22 @@ const COL = ['#1b98a6', '#e4703a', '#7a5cc0', '#d8a01e', '#3f9e5f', '#cf4b6c'];
 let grid, tray, score, combo, hold, clear;
 const can = (p, x, y) => p.every(q => q[0] + x >= 0 && q[0] + x < N && q[1] + y >= 0 && q[1] + y < N && !grid[(q[1] + y) * N + q[0] + x]);
 const fits = t => range(N * N).some(i => can(SH[t.k], i % N, i / N | 0));
-const deal = () => { let t, n = 0; do { t = range(3).map(() => ({ k: int(SH.length), c: 1 + int(6) })); } while (!t.some(fits) && n++ < 60); return t; };
+// Choose the next 3 shapes. Small shapes are common, and more common on a full board.
+const LINES = [...range(N).map(k => range(N).map(j => k * N + j)), ...range(N).map(k => range(N).map(j => j * N + k))];
+function draw1(full) { const w = SH.map(p => p.length === 1 ? 0.5 + full * 3 : p.length === 2 ? 1 + full * 2 : p.length === 3 ? 1.1 + full : p.length === 4 ? 1 : 0.9 - full * 0.8); let r = Math.random() * w.reduce((x, y) => x + y, 0); return Math.max(0, w.findIndex(v => (r -= v) < 0)); }
+// All the places for a shape on a board, the best first: [value, lines cleared, new board]
+function places(b, p) { const out = []; for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { if (!p.every(q => q[0] + x < N && q[1] + y < N && !b[(q[1] + y) * N + q[0] + x])) continue; const g = b.slice(); let touch = 0; for (const q of p) g[(q[1] + y) * N + q[0] + x] = 1; for (const q of p) { const X = q[0] + x, Y = q[1] + y; touch += (!X || g[Y * N + X - 1] ? 1 : 0) + (X === N - 1 || g[Y * N + X + 1] ? 1 : 0) + (!Y || g[(Y - 1) * N + X] ? 1 : 0) + (Y === N - 1 || g[(Y + 1) * N + X] ? 1 : 0); } const f = LINES.filter(l => l.every(i => g[i])); f.forEach(l => l.forEach(i => { g[i] = 0; })); out.push([f.length * 20 + touch / p.length, f.length, g]); } return out.sort((m, n) => n[0] - m[0]); }
+// The most lines that these shapes can clear when you use all of them, or -1 when they cannot all fit
+function solve(b, ks) { if (!ks.length) return 0; let top1 = -1; ks.forEach((k, i) => { if (ks.indexOf(k) < i) return; const rest = ks.filter((_, j) => j !== i); for (const q of places(b, SH[k]).slice(0, 3)) { const v = solve(q[2], rest); if (v >= 0) top1 = Math.max(top1, v + q[1]); } }); return top1; }
+function deal() {
+  const full = grid.filter(v => v).length / grid.length, tries = full > 0.45 ? 6 : full > 0.25 ? 3 : 1; let set = null, value = -1, good1 = 0;
+  for (let n = 0; n < 14 && good1 < tries; n++) { const ks = [0, 1, 2].map(() => draw1(full)), v = solve(grid, ks); if (v < 0) continue; good1++; if (v > value) { value = v; set = ks; } }
+  return (set || [0, 0, 0]).map(k => ({ k, c: 1 + int(6) }));
+}
 const box = () => tall ? { x: 20, y: 10, s: 90 } : { x: 30, y: 10, s: 80 };
 const slot = i => tall ? [130 + i * 250, 915] : [860 + (i === 2 ? 125 : i * 250), i === 2 ? 500 : 180];
 G = {
-  title: 'Block fit', intro: 'Drag the shapes onto the board. Fill a full row or a full column to clear it. The game ends when no shape fits.',
+  title: 'Block fit', intro: 'Drag the shapes onto the board. Fill a full row or a full column to clear it. Each new set of 3 shapes can fit, if you use them in the right order and place. The game ends when no shape fits.',
   start(s) { if (s && s.grid.length !== N * N) s = null; grid = s ? s.grid : Array(N * N).fill(0); score = s ? s.score : 0; combo = s ? s.combo : 0; tray = s ? s.tray : deal(); hold = clear = null; hud('Score', score); hud('Best', store.get('best.s8', 0)); },
   save: () => ({ grid, score, tray, combo }),
   back(g) { const b = box(); rr(b.x - 6, b.y - 6, b.s * N + 12, b.s * N + 12, 10, '#20323b', g); for (let i = 0; i < N * N; i++) { const x = i % N, y = i / N | 0; g.fillStyle = '#e6edf0'; g.fillRect(b.x + x * b.s + 1, b.y + y * b.s + 1, b.s - 2, b.s - 2); } },
