@@ -25,7 +25,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Octopus Vs Giraffe | `octopus-vs-giraffe/` | 1 |
 | Gravity Golf | `gravity-golf/` | 1 |
 
-Octopus Vs Giraffe uses 3D graphics. It can be slow on the tablet.
+Octopus Vs Giraffe uses 3D graphics. On a touchscreen, it starts with fast graphics. To change this, tap **How to play**, then tap **Graphics: fast**.
 
 ## Add a game
 
