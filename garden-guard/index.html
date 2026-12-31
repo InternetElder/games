@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Garden guard</title>
+<meta name="theme-color" content="#cfe3b4">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #cfe3b4; --ink: #25331b; --main: #4d7a2c; --focus: #f2a93b; --pause: #365a1e; --shade: #cfe3b4c8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  canvas { position: absolute; left: 0; top: 0; touch-action: none; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 4px 12px; display: flex; align-items: center; gap: 24px; pointer-events: none; font-weight: 600; white-space: nowrap; }
+  #bar b { font-size: 24px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  #bar #pause { pointer-events: auto; margin-left: auto; flex: none; }
+  #setup { display: grid; gap: 10px; }
+  #setup .name { margin: 4px 0 -2px; }
+  #setup .row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  @media (max-width: 620px) { #bar { gap: 12px; font-size: 14px; } #bar b { font-size: 18px; margin-left: 4px; } }
+</style>
+</head>
+<body>
+<canvas id="back"></canvas>
+<canvas id="front"></canvas>
+<div id="bar"><button id="pause" aria-label="Pause"></button></div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup"></div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('gardenguard.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('gardenguard.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- Shared helpers: screen, drawing, touch, options, saved games ----
+let G = null;                 // the game: { title, intro, options, size, start, draw, step, down, move, up, save, back }
+let state = 'menu', W = 1200, H = 660, tall = false, view = { s: 1, ox: 0, oy: 0 }, quality = 1, ratio = 1;
+const BAR = 64, opt = {}, backCv = $('back'), frontCv = $('front');
+const bc = backCv.getContext('2d'), c = frontCv.getContext('2d');
+const rnd = (a, b) => a + Math.random() * (b - a), int = n => Math.floor(Math.random() * n), pick = a => a[int(a.length)];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const range = n => Array.from({ length: n }, (_, i) => i);
+
+function rr(x, y, w, h, r, color, g = c) { // a box with round corners
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  if (color) { g.fillStyle = color; g.fill(); }
+}
+function dot(x, y, r, color, g = c) { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.fill(); }
+function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); }
+function line(pts, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
+function poly(pts, color, g = c) { g.fillStyle = color; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.fill(); }
+function text(t, x, y, size, color, align = 'center', weight = 700, g = c) { g.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, x, y); }
+function wrap(t, x, y, width, size, color, align = 'center', weight = 600, gap = 1.3) { // several lines, returns the next y
+  c.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif';
+  const out = []; let l = '';
+  for (const w of String(t).split(' ')) { if (l && c.measureText(l + ' ' + w).width > width) { out.push(l); l = w; } else l = l ? l + ' ' + w : w; }
+  out.push(l);
+  out.forEach((s, i) => text(s, x, y + i * size * gap, size, color, align, weight));
+  return y + out.length * size * gap;
+}
+
+// Buttons on the canvas. Each draw makes the list again.
+let zones = [];
+function button(x, y, w, h, label, fn, o = {}) {
+  rr(x, y, w, h, o.r === undefined ? 10 : o.r, o.on ? (o.onColor || 'rgb(255,255,255)') : (o.color || '#e3e6ea'));
+  if (label) text(label, x + w / 2, y + h / 2 + 1, o.size || Math.min(26, h * 0.42), o.on ? (o.onInk || '#1d2b33') : (o.ink || '#1d2b33'));
+  if (!o.off) zones.push({ x, y, w, h, fn });
+}
+
+// ---- Drawing on demand and in a loop ----
+let looping = false, wanted = false, last = 0, frames = 0, frameTime = 0, slow = 0, tweens = [];
+function redraw() { if (!wanted && !looping) { wanted = true; requestAnimationFrame(() => { wanted = false; if (!looping) paint(); }); } }
+function paint() {
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, frontCv.width, frontCv.height);
+  c.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  zones = []; c.globalAlpha = 1;
+  if (G.ready) G.draw();
+}
+function paintBack() {
+  bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalAlpha = 1;
+  bc.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); bc.fillRect(0, 0, backCv.width, backCv.height);
+  bc.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  if (G.back) G.back(bc);
+}
+// tween(time, each frame with 0 to 1, at the end)
+function tween(time, each, done) { tweens.push({ t: 0, time: calm ? 0.01 : time, each, done }); run(); }
+const busy = () => tweens.length > 0;
+function run() { if (!looping && state === 'play') { looping = true; last = performance.now(); requestAnimationFrame(frame); } }
+function frame(now) {
+  if (state !== 'play') { looping = false; paint(); return; }
+  const real = Math.max(0, (now - last) / 1000), dt = Math.min(real, 0.05); last = now;
+  if (tweens.length) {
+    const list = tweens; tweens = [];
+    for (const t of list) { t.t += dt; const k = Math.min(1, t.t / t.time); if (t.each) t.each(k); if (k < 1) tweens.push(t); else if (t.done) t.done(); }
+  }
+  if (G.step && state === 'play') G.step(dt);
+  paint();
+  if (G.step) { // if the device is slow, draw with fewer pixels
+    frames++; frameTime += real;
+    if (frameTime >= 1) { slow = frames / frameTime < 45 ? slow + 1 : 0; frames = frameTime = 0; if (slow >= 3 && quality > 0.5) { quality -= 0.2; slow = 0; resize(); } }
+  }
+  if (state === 'play' && (G.step || tweens.length)) requestAnimationFrame(frame); else looping = false;
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  tall = h > w;
+  [W, H] = G.size ? G.size(tall) : tall ? [760, 1100] : [1200, 660];
+  const s = Math.min((w - 12) / W, (h - BAR - 10) / H);
+  view = { s, ox: (w - W * s) / 2, oy: BAR + (h - BAR - 6 - H * s) / 2 };
+  ratio = Math.min(devicePixelRatio || 1, (G.step ? 1500 : 1920) / Math.max(w, h)) * quality;
+  for (const cv of [backCv, frontCv]) { cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+  if (G.ready && G.layout) G.layout();
+  paintBack(); paint();
+}
+
+// ---- The bar at the top ----
+const hudItems = {};
+function hud(name, value) {
+  let e = hudItems[name];
+  if (!e) { const s = document.createElement('span'); s.textContent = name; e = document.createElement('b'); s.append(e); $('bar').insertBefore(s, $('pause')); hudItems[name] = e; e.box = s; }
+  e.box.hidden = value === null;
+  if (e.old !== value) { e.old = value; e.textContent = value; }
+}
+
+// ---- Touch ----
+const at = e => [(e.clientX - view.ox) / view.s, (e.clientY - view.oy) / view.s];
+let pressed = new Map();
+frontCv.addEventListener('pointerdown', e => {
+  if (state !== 'play') return;
+  const [x, y] = at(e);
+  const z = zones.slice().reverse().find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+  if (z) { z.fn(x, y, e.pointerId); redraw(); return; }
+  pressed.set(e.pointerId, 1);
+  try { frontCv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (G.down) { G.down(x, y, e.pointerId); redraw(); }
+});
+frontCv.addEventListener('pointermove', e => { if (state === 'play' && pressed.has(e.pointerId) && G.move) { G.move(...at(e), e.pointerId); redraw(); } });
+for (const type of ['pointerup', 'pointercancel']) frontCv.addEventListener(type, e => {
+  if (!pressed.delete(e.pointerId)) return;
+  if (state === 'play' && G.up) { G.up(...at(e), e.pointerId, type === 'pointercancel'); redraw(); }
+});
+
+// ---- Menu, pause, end, saved game ----
+function saveGame() { if (G.save && (state === 'play' || state === 'paused')) { const d = G.save(); store.set('game', d ? { opt: { ...opt }, d } : null); } }
+function options() {
+  const box = $('setup'); box.textContent = '';
+  for (const o of G.options || []) {
+    if (opt[o.id] === undefined) { const v = store.get('opt.' + o.id, o.def || 0); opt[o.id] = Number.isInteger(v) && v >= 0 && v < o.choices.length ? v : o.def || 0; }
+    const p = document.createElement('p'); p.className = 'name'; p.textContent = o.label;
+    const r = document.createElement('div'); r.className = 'row';
+    o.choices.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', opt[o.id] === i); b.onclick = () => { opt[o.id] = i; store.set('opt.' + o.id, i); options(); }; r.append(b); });
+    box.append(p, r);
+  }
+  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = G.fresh || 'New game'; b.onclick = () => begin(null); box.append(b);
+}
+function begin(saved) {
+  tweens = []; pressed.clear();
+  if (saved) Object.assign(opt, saved.opt);
+  G.ready = false; G.start(saved ? saved.d : null); G.ready = true;
+  fullScreen(); play(); resize(); saveGame();
+}
+function play() { state = 'play'; $('panel').hidden = true; frames = frameTime = slow = 0; keepAwake(); if (G.step || tweens.length) run(); else redraw(); if (G.wake) G.wake(); }
+function showMenu() {
+  if (state === 'paused') saveGame();
+  state = 'menu'; tweens = [];
+  const s = store.get('game', null); options();
+  panel(G.title, G.intro, s ? 'Continue' : '', s ? () => { try { begin(s); } catch (e) { store.set('game', null); showMenu(); } } : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  if (G.up) for (const id of pressed.keys()) G.up(-1e4, -1e4, id, true);
+  pressed.clear(); saveGame(); state = 'paused';
+  panel('Paused', G.save ? G.saved || 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
+}
+function end(title, message) {
+  if (state !== 'play') return;
+  state = 'over'; tweens = []; store.set('game', null); paint();
+  panel(title, message, 'Play again', () => begin(null), false);
+}
+// Keep the best result. Returns a sentence about it.
+function best(id, value, low) {
+  const old = store.get('best.' + id, null), better = old === null || (low ? value < old : value > old);
+  if (better) store.set('best.' + id, value);
+  return better ? 'This is your best result.' : 'Your best is ' + old + '.';
+}
+const good = () => tune([523, 784]), win = () => tune([392, 523, 659, 784]), bad = () => tone(200, 110, 0.25, 0.25, 'triangle'), tick = () => tone(420, 380, 0.05, 0.18, 'triangle');
+function boot() { options(); resize(); showMenu(); addEventListener('resize', resize); }
+
+// ---- The game ----
+// The map is 12 by 7 squares. On an upright tablet the map turns, so x and y change places.
+const PATHS = [[[-1, 1], [3, 1], [3, 5], [6, 5], [6, 1], [9, 1], [9, 4], [12, 4]], [[-1, 5], [2, 5], [2, 1], [5, 1], [5, 4], [8, 4], [8, 1], [10, 1], [10, 6], [12, 6]], [[-1, 3], [1, 3], [1, 0], [4, 0], [4, 6], [7, 6], [7, 2], [10, 2], [10, 5], [12, 5]]];
+const KIND = [{ n: 'Hose', cost: 50, c: '#2f86c4', range: 2.1, rate: 0.45, hit: 9 }, { n: 'Melon', cost: 90, c: '#3f9150', range: 2.4, rate: 1.5, hit: 26, blast: 1 }, { n: 'Ice', cost: 70, c: '#8fd0e8', range: 1.9, rate: 0.9, hit: 4, cold: 1 }];
+const BUG = [{ hp: 34, v: 1.05, c: '#c4472f', r: 0.24, pay: 6 }, { hp: 22, v: 1.9, c: '#e0952a', r: 0.2, pay: 6 }, { hp: 120, v: 0.7, c: '#5a4a8a', r: 0.33, pay: 14 }, { hp: 620, v: 0.5, c: '#2b2b35', r: 0.44, pay: 80 }];
+let towers, bugs, shots, puffs, coins, lives, wave, queue, clock, sel, chosen, fast, path;
+const LAST = 20, S = () => tall ? 84 : 82, at3 = (x, y) => tall ? [y * S() + 2, x * S() + 40] : [x * S() + 2, y * S() + 40], cellOf = (px, py) => { const a = Math.floor((px - 2) / S()), b = Math.floor((py - 40) / S()); return tall ? [b, a] : [a, b]; };
+const mid = (x, y) => { const p = at3(x, y); return [p[0] + S() / 2, p[1] + S() / 2]; };
+const onPath = (x, y) => path.some((p, i) => { const q = path[i + 1]; return q && x >= Math.min(p[0], q[0]) && x <= Math.max(p[0], q[0]) && y >= Math.min(p[1], q[1]) && y <= Math.max(p[1], q[1]); });
+const where = d => { for (let i = 0; i < path.length - 1; i++) { const [a, b] = path[i], [e, f] = path[i + 1], l = Math.abs(e - a) + Math.abs(f - b); if (d <= l) return [a + (e - a) * d / l, b + (f - b) * d / l]; d -= l; } return null; };
+const show = () => { hud('Wave', Math.min(LAST, wave) + ' of ' + LAST); hud('Coins', coins); hud('Flowers', lives); };
+const power = t => KIND[t.k].hit * [1, 1.8, 3.1][t.lv], reach = t => KIND[t.k].range + t.lv * 0.3, upCost = t => KIND[t.k].cost * (t.lv + 1);
+G = {
+  title: 'Garden guard', intro: 'Bugs walk to your flowers. Choose a guard, then tap the grass to put it there. Tap a guard to make it stronger or to sell it. Stop all 20 waves.',
+  options: [{ id: 'map', label: 'Garden', choices: ['Short path', 'Long path', 'Winding path'] }, { id: 'level', label: 'Level', choices: ['Easy', 'Medium', 'Hard'] }],
+  start(s) { path = PATHS[opt.map]; bugs = []; shots = []; puffs = []; queue = []; sel = 0; chosen = null; fast = false; clock = 0; if (s) ({ towers, coins, lives, wave } = s); else { towers = []; coins = 170; lives = 10; wave = 0; } show(); },
+  save: () => lives > 0 ? ({ towers: towers.map(t => ({ ...t, cool: 0 })), coins: coins, lives, wave: queue.length || bugs.length ? wave - 1 : wave }) : null,
+  back(g) { if (!path) return; const s = S(); for (let x = 0; x < 12; x++) for (let y = 0; y < 7; y++) { const [a, b] = at3(x, y); g.fillStyle = (x + y) % 2 ? '#a9cf80' : '#b4d88c'; g.fillRect(a, b, s + 0.5, s + 0.5); } const p = path.map(([x, y]) => mid(clamp(x, -0.5, 11.5), y)); line(p, '#c2a06a', s * 0.72, g); line(p, '#dcc08c', s * 0.58, g); const [fx, fy] = mid(11.3, path[path.length - 1][1]); for (const [a, b, k] of [[-16, -12, '#e8518a'], [14, -14, '#f2c02e'], [0, 14, '#8b5bd6']]) { for (let i = 0; i < 5; i++) dot(fx + a + Math.cos(i * 1.257) * 8, fy + b + Math.sin(i * 1.257) * 8, 7, k, g); dot(fx + a, fy + b, 5, '#fff3c4', g); } },
+  step(real) {
+    for (const dt of fast ? [real, real] : [real]) {
+      if (queue.length) { clock -= dt; if (clock <= 0) { const k = queue.shift(), b = BUG[k]; const hp = b.hp * (1 + (wave - 1) * [0.14, 0.18, 0.2][opt.level] + wave * wave * [0.012, 0.018, 0.021][opt.level]); bugs.push({ k, d: 0, hp, max: hp, cold: 0, x: -1, y: path[0][1] }); clock = k === 1 ? 0.45 : k === 3 ? 1.6 : 0.75; } }
+      for (const b of bugs) { b.cold = Math.max(0, b.cold - dt); b.d += BUG[b.k].v * dt * (b.cold ? 0.5 : 1); const p = where(b.d); if (!p) { b.off = true; lives -= b.k === 3 ? 3 : 1; bad(); show(); } else [b.x, b.y] = p; }
+      for (const t of towers) { t.cool -= dt; if (t.cool > 0) continue; const r = reach(t); let aim = null; for (const b of bugs) if (!b.off && Math.hypot(b.x - t.x, b.y - t.y) <= r && (!aim || (t.k === 2 && aim.cold ? !b.cold || b.d > aim.d : b.d > aim.d && !(t.k === 2 && b.cold)))) aim = b; if (aim) { t.cool = KIND[t.k].rate; t.a = [aim.x - t.x, aim.y - t.y]; shots.push({ x: t.x, y: t.y, to: aim, k: t.k, hit: power(t) }); } }
+      for (const s of shots) { const dx = s.to.x - s.x, dy = s.to.y - s.y, l = Math.hypot(dx, dy), v = 9 * dt; if (l <= v) { s.off = true; const hits = KIND[s.k].blast ? bugs.filter(b => Math.hypot(b.x - s.to.x, b.y - s.to.y) < 0.95) : [s.to]; if (KIND[s.k].blast) { puffs.push({ x: s.to.x, y: s.to.y, t: 0.3 }); tone(130, 60, 0.12, 0.12, 'triangle'); } for (const b of hits) { if (b.off) continue; b.hp -= s.hit; if (KIND[s.k].cold) b.cold = 1.6; if (b.hp <= 0) { b.off = true; coins += BUG[b.k].pay; show(); tone(600, 300, 0.07, 0.1, 'triangle'); } } } else { s.x += dx / l * v; s.y += dy / l * v; } }
+      for (const p of puffs) p.t -= dt; shots = shots.filter(s => !s.off); puffs = puffs.filter(p => p.t > 0); const was = bugs.length; bugs = bugs.filter(b => !b.off);
+      if (lives <= 0) { end('The bugs ate the flowers', 'You stopped ' + (wave - 1) + ' waves. ' + best('m' + opt.map + opt.level, wave - 1)); return; }
+      if (was && !bugs.length && !queue.length) { coins += 20 + wave * 3; show(); if (wave >= LAST) { win(); best('m' + opt.map + opt.level, LAST); end('The garden is safe', 'You stopped all ' + LAST + ' waves with ' + lives + ' flowers left.'); return; } good(); saveGame(); }
+    }
+  },
+  draw() {
+    const s = S(); if (chosen) { ring(...mid(chosen.x, chosen.y), reach(chosen) * s, 'rgba(255,255,255,.8)', 4); }
+    towers.forEach(t => { const [x, y] = mid(t.x, t.y); dot(x, y + 3, s * 0.4, 'rgba(0,0,0,.18)'); dot(x, y, s * 0.38, '#f4ecd8'); const a = t.a ? tall ? [t.a[1], t.a[0]] : t.a : [0, -1], l = Math.hypot(...a) || 1; line([[x, y], [x + a[0] / l * s * 0.42, y + a[1] / l * s * 0.42]], '#25331b', 11); dot(x, y, s * 0.26, KIND[t.k].c); for (let i = 0; i <= t.lv; i++) dot(x + (i - t.lv / 2) * 14, y + s * 0.02, 5, '#fff'); });
+    bugs.forEach(b => { const q = BUG[b.k], [x, y] = mid(b.x, b.y), r = q.r * s, w = Math.sin(b.d * 14) * 3; for (const k of [-1, 0, 1]) line([[x - r * 1.35, y + k * r * 0.6 + w], [x + r * 1.35, y + k * r * 0.6 - w]], '#25331b', 3); dot(x, y, r, b.cold ? '#7fb6d6' : q.c); line([[x, y - r], [x, y + r]], 'rgba(0,0,0,.35)', 3); dot(x - r * 0.35, y - r * 0.5, r * 0.17, '#fff'); dot(x + r * 0.35, y - r * 0.5, r * 0.17, '#fff'); if (b.hp < b.max) { c.fillStyle = 'rgba(0,0,0,.35)'; c.fillRect(x - 20, y - r - 12, 40, 6); c.fillStyle = '#e4573d'; c.fillRect(x - 20, y - r - 12, 40 * b.hp / b.max, 6); } });
+    shots.forEach(q => { const [x, y] = mid(q.x, q.y); dot(x, y, q.k === 1 ? 11 : 7, KIND[q.k].c); }); puffs.forEach(p => { const [x, y] = mid(p.x, p.y); c.globalAlpha = p.t * 2; dot(x, y, s * 0.95 * (1 - p.t), '#f0705a'); c.globalAlpha = 1; });
+    const bx = tall ? 600 : 996, by = tall ? 40 : 40, w = tall ? 156 : 200, h = tall ? 120 : 92; KIND.forEach((k, i) => { const y = by + i * (h + 8), on = sel === i && !chosen; button(bx, y, w, h, '', () => { sel = i; chosen = null; tick(); }, { color: '#e8f0d6', on, onColor: '#fff' }); if (on) { rr(bx + 2, y + 2, w - 4, h - 4, 9); c.strokeStyle = '#4d7a2c'; c.lineWidth = 5; c.stroke(); } dot(bx + 32, y + h / 2, 20, k.c); text(k.n, bx + 62, y + h / 2 - 15, 23, '#25331b', 'left'); text(k.cost, bx + 62, y + h / 2 + 15, 22, coins >= k.cost ? '#4d7a2c' : '#b0503c', 'left'); });
+    const y2 = by + 3 * (h + 8); if (chosen) { const up = chosen.lv < 2; button(bx, y2, w, 84, up ? 'Stronger ' + upCost(chosen) : 'Full power', better, { color: up && coins >= upCost(chosen) ? '#f2c14e' : '#dbe5c6', size: 21, off: !up }); button(bx, y2 + 92, w, 72, 'Sell ' + worth(chosen), () => { coins += worth(chosen); towers = towers.filter(t => t !== chosen); chosen = null; show(); tick(); }, { color: '#e8c4b4', size: 21 }); }
+    else wrap(['Fast. 1 bug at a time.', 'Slow. Hits a group.', 'Makes bugs slow.'][sel], bx + w / 2, y2 + 22, w, 20, '#3f5230');
+    const quiet = !bugs.length && !queue.length, y3 = tall ? 800 : 530; button(bx, y3, w, tall ? 130 : 84, quiet ? 'Next wave' : fast ? 'Speed: 2x' : 'Speed: 1x', () => { if (quiet) nextWave(); else { fast = !fast; tick(); } }, { color: quiet ? '#4d7a2c' : '#e8f0d6', ink: quiet ? '#fff' : '#25331b', size: 24 });
+  },
+  down(x, y) {
+    const [a, b] = cellOf(x, y); if (a < 0 || b < 0 || a > 11 || b > 6) { chosen = null; return; } const t = towers.find(q => q.x === a && q.y === b); if (t) { chosen = chosen === t ? null : t; tick(); return; } if (chosen) { chosen = null; return; }
+    if (onPath(a, b) || coins < KIND[sel].cost) return bad(); coins -= KIND[sel].cost; towers.push({ x: a, y: b, k: sel, lv: 0, cool: 0 }); show(); tone(300, 420, 0.12, 0.2, 'triangle'); if (!bugs.length && !queue.length) saveGame();
+  }
+};
+const worth = t => Math.round(KIND[t.k].cost * [0.6, 1.2, 2.4][t.lv]);
+function better() { const v = upCost(chosen); if (chosen.lv > 1 || coins < v) return bad(); coins -= v; chosen.lv++; show(); good(); }
+function nextWave() { wave++; const n = 6 + Math.floor(wave * 1.3); queue = range(n).map(i => wave > 3 && i % 4 === 3 ? 2 : wave > 1 && i % 3 === 1 ? 1 : 0); if (wave % 5 === 0) queue.push(...Array(wave / 5).fill(3)); clock = 0.3; tone(300, 500, 0.25, 0.2, 'triangle'); show(); }
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

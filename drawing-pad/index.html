@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Drawing pad</title>
+<meta name="theme-color" content="#dcd9e6">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #dcd9e6; --ink: #2a2636; --main: #6a4fb3; --focus: #f2a93b; --pause: #4a3785; --shade: #dcd9e6c8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  canvas { position: absolute; left: 0; top: 0; touch-action: none; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 4px 12px; display: flex; align-items: center; gap: 24px; pointer-events: none; font-weight: 600; white-space: nowrap; }
+  #bar b { font-size: 24px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  #bar #pause { pointer-events: auto; margin-left: auto; flex: none; }
+  #setup { display: grid; gap: 10px; }
+  #setup .name { margin: 4px 0 -2px; }
+  #setup .row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  @media (max-width: 620px) { #bar { gap: 12px; font-size: 14px; } #bar b { font-size: 18px; margin-left: 4px; } }
+</style>
+</head>
+<body>
+<canvas id="back"></canvas>
+<canvas id="front"></canvas>
+<div id="bar"><button id="pause" aria-label="Pause"></button></div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup"></div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('drawingpad.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('drawingpad.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- Shared helpers: screen, drawing, touch, options, saved games ----
+let G = null;                 // the game: { title, intro, options, size, start, draw, step, down, move, up, save, back }
+let state = 'menu', W = 1200, H = 660, tall = false, view = { s: 1, ox: 0, oy: 0 }, quality = 1, ratio = 1;
+const BAR = 64, opt = {}, backCv = $('back'), frontCv = $('front');
+const bc = backCv.getContext('2d'), c = frontCv.getContext('2d');
+const rnd = (a, b) => a + Math.random() * (b - a), int = n => Math.floor(Math.random() * n), pick = a => a[int(a.length)];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const range = n => Array.from({ length: n }, (_, i) => i);
+
+function rr(x, y, w, h, r, color, g = c) { // a box with round corners
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  if (color) { g.fillStyle = color; g.fill(); }
+}
+function dot(x, y, r, color, g = c) { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.fill(); }
+function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); }
+function line(pts, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
+function poly(pts, color, g = c) { g.fillStyle = color; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.fill(); }
+function text(t, x, y, size, color, align = 'center', weight = 700, g = c) { g.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, x, y); }
+function wrap(t, x, y, width, size, color, align = 'center', weight = 600, gap = 1.3) { // several lines, returns the next y
+  c.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif';
+  const out = []; let l = '';
+  for (const w of String(t).split(' ')) { if (l && c.measureText(l + ' ' + w).width > width) { out.push(l); l = w; } else l = l ? l + ' ' + w : w; }
+  out.push(l);
+  out.forEach((s, i) => text(s, x, y + i * size * gap, size, color, align, weight));
+  return y + out.length * size * gap;
+}
+
+// Buttons on the canvas. Each draw makes the list again.
+let zones = [];
+function button(x, y, w, h, label, fn, o = {}) {
+  rr(x, y, w, h, o.r === undefined ? 10 : o.r, o.on ? (o.onColor || 'rgb(255,255,255)') : (o.color || '#e3e6ea'));
+  if (label) text(label, x + w / 2, y + h / 2 + 1, o.size || Math.min(26, h * 0.42), o.on ? (o.onInk || '#1d2b33') : (o.ink || '#1d2b33'));
+  if (!o.off) zones.push({ x, y, w, h, fn });
+}
+
+// ---- Drawing on demand and in a loop ----
+let looping = false, wanted = false, last = 0, frames = 0, frameTime = 0, slow = 0, tweens = [];
+function redraw() { if (!wanted && !looping) { wanted = true; requestAnimationFrame(() => { wanted = false; if (!looping) paint(); }); } }
+function paint() {
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, frontCv.width, frontCv.height);
+  c.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  zones = []; c.globalAlpha = 1;
+  if (G.ready) G.draw();
+}
+function paintBack() {
+  bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalAlpha = 1;
+  bc.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); bc.fillRect(0, 0, backCv.width, backCv.height);
+  bc.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  if (G.back) G.back(bc);
+}
+// tween(time, each frame with 0 to 1, at the end)
+function tween(time, each, done) { tweens.push({ t: 0, time: calm ? 0.01 : time, each, done }); run(); }
+const busy = () => tweens.length > 0;
+function run() { if (!looping && state === 'play') { looping = true; last = performance.now(); requestAnimationFrame(frame); } }
+function frame(now) {
+  if (state !== 'play') { looping = false; paint(); return; }
+  const real = Math.max(0, (now - last) / 1000), dt = Math.min(real, 0.05); last = now;
+  if (tweens.length) {
+    const list = tweens; tweens = [];
+    for (const t of list) { t.t += dt; const k = Math.min(1, t.t / t.time); if (t.each) t.each(k); if (k < 1) tweens.push(t); else if (t.done) t.done(); }
+  }
+  if (G.step && state === 'play') G.step(dt);
+  paint();
+  if (G.step) { // if the device is slow, draw with fewer pixels
+    frames++; frameTime += real;
+    if (frameTime >= 1) { slow = frames / frameTime < 45 ? slow + 1 : 0; frames = frameTime = 0; if (slow >= 3 && quality > 0.5) { quality -= 0.2; slow = 0; resize(); } }
+  }
+  if (state === 'play' && (G.step || tweens.length)) requestAnimationFrame(frame); else looping = false;
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  tall = h > w;
+  [W, H] = G.size ? G.size(tall) : tall ? [760, 1100] : [1200, 660];
+  const s = Math.min((w - 12) / W, (h - BAR - 10) / H);
+  view = { s, ox: (w - W * s) / 2, oy: BAR + (h - BAR - 6 - H * s) / 2 };
+  ratio = Math.min(devicePixelRatio || 1, (G.step ? 1500 : 1920) / Math.max(w, h)) * quality;
+  for (const cv of [backCv, frontCv]) { cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+  if (G.ready && G.layout) G.layout();
+  paintBack(); paint();
+}
+
+// ---- The bar at the top ----
+const hudItems = {};
+function hud(name, value) {
+  let e = hudItems[name];
+  if (!e) { const s = document.createElement('span'); s.textContent = name; e = document.createElement('b'); s.append(e); $('bar').insertBefore(s, $('pause')); hudItems[name] = e; e.box = s; }
+  e.box.hidden = value === null;
+  if (e.old !== value) { e.old = value; e.textContent = value; }
+}
+
+// ---- Touch ----
+const at = e => [(e.clientX - view.ox) / view.s, (e.clientY - view.oy) / view.s];
+let pressed = new Map();
+frontCv.addEventListener('pointerdown', e => {
+  if (state !== 'play') return;
+  const [x, y] = at(e);
+  const z = zones.slice().reverse().find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+  if (z) { z.fn(x, y, e.pointerId); redraw(); return; }
+  pressed.set(e.pointerId, 1);
+  try { frontCv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (G.down) { G.down(x, y, e.pointerId); redraw(); }
+});
+frontCv.addEventListener('pointermove', e => { if (state === 'play' && pressed.has(e.pointerId) && G.move) { G.move(...at(e), e.pointerId); redraw(); } });
+for (const type of ['pointerup', 'pointercancel']) frontCv.addEventListener(type, e => {
+  if (!pressed.delete(e.pointerId)) return;
+  if (state === 'play' && G.up) { G.up(...at(e), e.pointerId, type === 'pointercancel'); redraw(); }
+});
+
+// ---- Menu, pause, end, saved game ----
+function saveGame() { if (G.save && (state === 'play' || state === 'paused')) { const d = G.save(); store.set('game', d ? { opt: { ...opt }, d } : null); } }
+function options() {
+  const box = $('setup'); box.textContent = '';
+  for (const o of G.options || []) {
+    if (opt[o.id] === undefined) { const v = store.get('opt.' + o.id, o.def || 0); opt[o.id] = Number.isInteger(v) && v >= 0 && v < o.choices.length ? v : o.def || 0; }
+    const p = document.createElement('p'); p.className = 'name'; p.textContent = o.label;
+    const r = document.createElement('div'); r.className = 'row';
+    o.choices.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', opt[o.id] === i); b.onclick = () => { opt[o.id] = i; store.set('opt.' + o.id, i); options(); }; r.append(b); });
+    box.append(p, r);
+  }
+  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = G.fresh || 'New game'; b.onclick = () => begin(null); box.append(b);
+}
+function begin(saved) {
+  tweens = []; pressed.clear();
+  if (saved) Object.assign(opt, saved.opt);
+  G.ready = false; G.start(saved ? saved.d : null); G.ready = true;
+  fullScreen(); play(); resize(); saveGame();
+}
+function play() { state = 'play'; $('panel').hidden = true; frames = frameTime = slow = 0; keepAwake(); if (G.step || tweens.length) run(); else redraw(); if (G.wake) G.wake(); }
+function showMenu() {
+  if (state === 'paused') saveGame();
+  state = 'menu'; tweens = [];
+  const s = store.get('game', null); options();
+  panel(G.title, G.intro, s ? 'Continue' : '', s ? () => { try { begin(s); } catch (e) { store.set('game', null); showMenu(); } } : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  if (G.up) for (const id of pressed.keys()) G.up(-1e4, -1e4, id, true);
+  pressed.clear(); saveGame(); state = 'paused';
+  panel('Paused', G.save ? G.saved || 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
+}
+function end(title, message) {
+  if (state !== 'play') return;
+  state = 'over'; tweens = []; store.set('game', null); paint();
+  panel(title, message, 'Play again', () => begin(null), false);
+}
+// Keep the best result. Returns a sentence about it.
+function best(id, value, low) {
+  const old = store.get('best.' + id, null), better = old === null || (low ? value < old : value > old);
+  if (better) store.set('best.' + id, value);
+  return better ? 'This is your best result.' : 'Your best is ' + old + '.';
+}
+const good = () => tune([523, 784]), win = () => tune([392, 523, 659, 784]), bad = () => tone(200, 110, 0.25, 0.25, 'triangle'), tick = () => tone(420, 380, 0.05, 0.18, 'triangle');
+function boot() { options(); resize(); showMenu(); addEventListener('resize', resize); }
+
+// ---- The game ----
+function savePicture(cv, name) { // puts a copy in the downloads of the tablet
+  try { cv.toBlob(b => { if (!b) return; const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = name + '.png'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); say('The picture is in Downloads'); }); } catch (e) { say('This browser cannot save it'); }
+}
+let note = '', noteId = 0;
+function say(t) { note = t; clearTimeout(noteId); noteId = setTimeout(() => { note = ''; redraw(); }, 2200); redraw(); }
+const drawNote = () => { if (note) { rr(W / 2 - 220, H - 150, 440, 70, 14, 'rgba(29,43,51,.92)'); text(note, W / 2, H - 114, 26, '#fff'); } };
+
+const COL = ['#1d1d24', '#ffffff', '#8a8f99', '#d9382c', '#f08a24', '#f7cf2e', '#58b04a', '#1f7a4d', '#39b6d8', '#2b5fc2', '#7d45b8', '#ee7fae', '#8a5a34', '#f3c7a1'], K = 1.25;
+const TOOLS = ['Brush', 'Marker', 'Spray', 'Rainbow', 'Fill', 'Rubber'], SIZE = [5, 13, 30];
+let paper = null, pc, wide, tool, col, size, mirror, strokes, undo = [], hue = 0;
+const PW = () => wide ? 1000 : 720, PH = () => wide ? 625 : 860;
+const area = () => { const x = tall ? 5 : 104, y = 5, w = tall ? 750 : 986, h = tall ? 860 : 650, s = Math.min(w / PW(), h / PH()); return { s, x: x + (w - PW() * s) / 2, y: y + (h - PH() * s) / 2 }; };
+function sheet() { paper = document.createElement('canvas'); paper.width = PW() * K; paper.height = PH() * K; pc = paper.getContext('2d', { willReadFrequently: true }); pc.fillStyle = '#fff'; pc.fillRect(0, 0, paper.width, paper.height); pc.setTransform(K, 0, 0, K, 0, 0); pc.lineCap = pc.lineJoin = 'round'; }
+G = {
+  title: 'Drawing pad', intro: 'Draw with one finger or many. Use Mirror to draw 2 sides at the same time. Save puts your picture in the downloads of the tablet. A new page removes the old one.', fresh: 'New page', saved: 'The page is saved.',
+  size: t => t ? [760, 1130] : [1200, 660],
+  options: [{ id: 'page', label: 'Page', choices: ['Wide', 'Tall'] }],
+  start(s) { undo = []; strokes = new Map(); tool = 0; col = 3; size = 1; mirror = false; note = ''; wide = s ? s.wide : !opt.page; sheet(); if (s && s.img) { const im = new Image(), p = pc; im.onload = () => { p.drawImage(im, 0, 0, PW(), PH()); redraw(); }; im.src = s.img; } },
+  save() { let img = ''; try { img = paper.toDataURL('image/webp', 0.85); if (img.length > 1500000) img = paper.toDataURL('image/jpeg', 0.6); } catch (e) {} return { wide, img }; },
+  back(g) { if (!paper) return; const a = area(); rr(a.x - 3, a.y, PW() * a.s + 6, PH() * a.s + 5, 4, 'rgba(42,38,54,.3)', g); },
+  draw() {
+    const a = area(); c.drawImage(paper, a.x, a.y, PW() * a.s, PH() * a.s); if (mirror) { c.setLineDash([8, 10]); line([[a.x + PW() * a.s / 2, a.y], [a.x + PW() * a.s / 2, a.y + PH() * a.s]], 'rgba(106,79,179,.5)', 2); c.setLineDash([]); }
+    const swatch = (i, x, y, w, h) => { button(x, y, w, h, '', () => { col = i; if (tool > 2 && tool !== 4) tool = 0; }, { color: COL[i], r: 10 }); if (col === i) { rr(x + 3, y + 3, w - 6, h - 6, 8); c.strokeStyle = i === 1 || i === 5 || i === 13 ? '#2a2636' : '#fff'; c.lineWidth = 6; c.stroke(); } };
+    const tl = (i, x, y, w, h) => button(x, y, w, h, TOOLS[i], () => { tool = i; }, { on: tool === i, onColor: '#6a4fb3', onInk: '#fff', color: '#f3f1f8', size: 18 }), sz = (i, x, y, w, h) => { button(x, y, w, h, '', () => { size = i; }, { on: size === i, onColor: '#6a4fb3', color: '#f3f1f8' }); dot(x + w / 2, y + h / 2, [4, 9, 17][i], size === i ? '#fff' : '#2a2636'); };
+    const act = [['Undo', back1], ['Mirror', () => { mirror = !mirror; }], ['Save', () => savePicture(paper, 'drawing')], ['Clear', () => { keep(); pc.fillStyle = '#fff'; pc.fillRect(0, 0, PW(), PH()); }]], ac = (i, x, y, w, h) => button(x, y, w, h, act[i][0], act[i][1], { color: '#f3f1f8', on: i === 1 && mirror, onColor: '#6a4fb3', onInk: '#fff', size: 18 });
+    if (tall) { COL.forEach((_, i) => swatch(i, 5 + i % 7 * 107.5, 878 + (i / 7 | 0) * 54, 103, 50)); TOOLS.forEach((_, i) => tl(i, 5 + i * 125.5, 990, 121, 58)); [0, 1, 2].forEach(i => sz(i, 5 + i * 107.5, 1056, 103, 62)); [0, 1, 2, 3].forEach(i => ac(i, 328 + i * 107.5, 1056, 103, 62)); }
+    else { TOOLS.forEach((_, i) => tl(i, 2, 5 + i * 57, 94, 53)); [0, 1, 2].forEach(i => sz(i, 2, 350 + i * 54, 94, 50)); [0, 1].forEach(i => ac(i, 2, 518 + i * 66, 94, 60)); COL.forEach((_, i) => swatch(i, 1096 + i % 2 * 52, 5 + (i >> 1) * 72, 49, 68)); [2, 3].forEach(i => ac(i, 1096, 518 + (i - 2) * 66, 101, 60)); } drawNote();
+  },
+  down(x, y, id) { const a = area(), p = [(x - a.x) / a.s, (y - a.y) / a.s]; if (p[0] < 0 || p[1] < 0 || p[0] > PW() || p[1] > PH()) return; if (!strokes.size) keep(); if (tool === 4) { fill(p); if (mirror) fill([PW() - p[0], p[1]]); return; } strokes.set(id, p); ink(p, p); },
+  move(x, y, id) { const q = strokes.get(id); if (!q) return; const a = area(), p = [(x - a.x) / a.s, (y - a.y) / a.s]; if (Math.hypot(p[0] - q[0], p[1] - q[1]) < 1.5) return; ink(q, p); strokes.set(id, p); },
+  up(x, y, id) { strokes.delete(id); }
+};
+function ink(p, q) { if (tool === 3) hue = (hue + 4) % 360; for (const f of mirror ? [v => v, v => [PW() - v[0], v[1]]] : [v => v]) { const a = f(p), b = f(q), w = SIZE[size]; pc.globalAlpha = 1; if (tool === 2) { const n = Math.max(8, Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.8 | 0); pc.fillStyle = COL[col]; for (let i = 0; i < n; i++) { const t = Math.random(), r = Math.sqrt(Math.random()) * w * 1.7, g = Math.random() * 6.28; pc.fillRect(a[0] + (b[0] - a[0]) * t + Math.cos(g) * r, a[1] + (b[1] - a[1]) * t + Math.sin(g) * r, 2, 2); } continue; } pc.globalAlpha = tool === 1 ? 0.22 : 1; pc.strokeStyle = tool === 3 ? 'hsl(' + hue + ',85%,55%)' : tool === 5 ? '#fff' : COL[col]; pc.lineWidth = tool === 1 || tool === 5 ? w * 1.7 : w; pc.beginPath(); pc.moveTo(a[0], a[1]); pc.lineTo(b[0] + 0.01, b[1]); pc.stroke(); } pc.globalAlpha = 1; }
+function keep() { const s = undo.length > 5 ? undo.shift() : document.createElement('canvas'); s.width = paper.width; s.height = paper.height; s.getContext('2d').drawImage(paper, 0, 0); undo.push(s); }
+function back1() { if (!undo.length) return; const s = undo.pop(); pc.drawImage(s, 0, 0, PW(), PH()); tick(); }
+function fill([x, y]) { // change the area of one colour, a row at a time
+  const w = paper.width, h = paper.height, im = pc.getImageData(0, 0, w, h), d = new Uint32Array(im.data.buffer), px = Math.min(w - 1, x * K | 0), py = Math.min(h - 1, y * K | 0), k0 = py * w + px, a = im.data.slice(k0 * 4, k0 * 4 + 3), rgb = [1, 3, 5].map(i => parseInt(COL[col].slice(i, i + 2), 16)), to = (255 << 24 | rgb[2] << 16 | rgb[1] << 8 | rgb[0]) >>> 0; if (Math.abs(a[0] - rgb[0]) + Math.abs(a[1] - rgb[1]) + Math.abs(a[2] - rgb[2]) < 6) return;
+  const ok = k => { const v = d[k]; return v !== to && Math.abs((v & 255) - a[0]) + Math.abs((v >> 8 & 255) - a[1]) + Math.abs((v >> 16 & 255) - a[2]) < 130; }, st = [k0]; while (st.length) { let k = st.pop(); if (!ok(k)) continue; const row = (k / w | 0) * w; while (k > row && ok(k - 1)) k--; let u = false, v = false; for (; k < row + w && ok(k); k++) { d[k] = to; if (k >= w) { if (ok(k - w)) { if (!u) { st.push(k - w); u = true; } } else u = false; } if (k < w * h - w) { if (ok(k + w)) { if (!v) { st.push(k + w); v = true; } } else v = false; } } } pc.putImageData(im, 0, 0); tick();
+}
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

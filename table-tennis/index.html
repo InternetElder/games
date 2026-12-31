@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Table tennis</title>
+<meta name="theme-color" content="#1d3a4a">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #1d3a4a; --ink: #eaf5f7; --main: #1f7a8c; --focus: #f2a93b; --pause: #12262f; --shade: #1d3a4ac8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  canvas { position: absolute; left: 0; top: 0; touch-action: none; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 4px 12px; display: flex; align-items: center; gap: 24px; pointer-events: none; font-weight: 600; white-space: nowrap; }
+  #bar b { font-size: 24px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  #bar #pause { pointer-events: auto; margin-left: auto; flex: none; }
+  #setup { display: grid; gap: 10px; }
+  #setup .name { margin: 4px 0 -2px; }
+  #setup .row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  @media (max-width: 620px) { #bar { gap: 12px; font-size: 14px; } #bar b { font-size: 18px; margin-left: 4px; } }
+</style>
+</head>
+<body>
+<canvas id="back"></canvas>
+<canvas id="front"></canvas>
+<div id="bar"><button id="pause" aria-label="Pause"></button></div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup"></div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tabletennis.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('tabletennis.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- Shared helpers: screen, drawing, touch, options, saved games ----
+let G = null;                 // the game: { title, intro, options, size, start, draw, step, down, move, up, save, back }
+let state = 'menu', W = 1200, H = 660, tall = false, view = { s: 1, ox: 0, oy: 0 }, quality = 1, ratio = 1;
+const BAR = 64, opt = {}, backCv = $('back'), frontCv = $('front');
+const bc = backCv.getContext('2d'), c = frontCv.getContext('2d');
+const rnd = (a, b) => a + Math.random() * (b - a), int = n => Math.floor(Math.random() * n), pick = a => a[int(a.length)];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const range = n => Array.from({ length: n }, (_, i) => i);
+
+function rr(x, y, w, h, r, color, g = c) { // a box with round corners
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  if (color) { g.fillStyle = color; g.fill(); }
+}
+function dot(x, y, r, color, g = c) { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.fill(); }
+function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); }
+function line(pts, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
+function poly(pts, color, g = c) { g.fillStyle = color; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.fill(); }
+function text(t, x, y, size, color, align = 'center', weight = 700, g = c) { g.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, x, y); }
+function wrap(t, x, y, width, size, color, align = 'center', weight = 600, gap = 1.3) { // several lines, returns the next y
+  c.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif';
+  const out = []; let l = '';
+  for (const w of String(t).split(' ')) { if (l && c.measureText(l + ' ' + w).width > width) { out.push(l); l = w; } else l = l ? l + ' ' + w : w; }
+  out.push(l);
+  out.forEach((s, i) => text(s, x, y + i * size * gap, size, color, align, weight));
+  return y + out.length * size * gap;
+}
+
+// Buttons on the canvas. Each draw makes the list again.
+let zones = [];
+function button(x, y, w, h, label, fn, o = {}) {
+  rr(x, y, w, h, o.r === undefined ? 10 : o.r, o.on ? (o.onColor || 'rgb(255,255,255)') : (o.color || '#e3e6ea'));
+  if (label) text(label, x + w / 2, y + h / 2 + 1, o.size || Math.min(26, h * 0.42), o.on ? (o.onInk || '#1d2b33') : (o.ink || '#1d2b33'));
+  if (!o.off) zones.push({ x, y, w, h, fn });
+}
+
+// ---- Drawing on demand and in a loop ----
+let looping = false, wanted = false, last = 0, frames = 0, frameTime = 0, slow = 0, tweens = [];
+function redraw() { if (!wanted && !looping) { wanted = true; requestAnimationFrame(() => { wanted = false; if (!looping) paint(); }); } }
+function paint() {
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, frontCv.width, frontCv.height);
+  c.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  zones = []; c.globalAlpha = 1;
+  if (G.ready) G.draw();
+}
+function paintBack() {
+  bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalAlpha = 1;
+  bc.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); bc.fillRect(0, 0, backCv.width, backCv.height);
+  bc.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  if (G.back) G.back(bc);
+}
+// tween(time, each frame with 0 to 1, at the end)
+function tween(time, each, done) { tweens.push({ t: 0, time: calm ? 0.01 : time, each, done }); run(); }
+const busy = () => tweens.length > 0;
+function run() { if (!looping && state === 'play') { looping = true; last = performance.now(); requestAnimationFrame(frame); } }
+function frame(now) {
+  if (state !== 'play') { looping = false; paint(); return; }
+  const real = Math.max(0, (now - last) / 1000), dt = Math.min(real, 0.05); last = now;
+  if (tweens.length) {
+    const list = tweens; tweens = [];
+    for (const t of list) { t.t += dt; const k = Math.min(1, t.t / t.time); if (t.each) t.each(k); if (k < 1) tweens.push(t); else if (t.done) t.done(); }
+  }
+  if (G.step && state === 'play') G.step(dt);
+  paint();
+  if (G.step) { // if the device is slow, draw with fewer pixels
+    frames++; frameTime += real;
+    if (frameTime >= 1) { slow = frames / frameTime < 45 ? slow + 1 : 0; frames = frameTime = 0; if (slow >= 3 && quality > 0.5) { quality -= 0.2; slow = 0; resize(); } }
+  }
+  if (state === 'play' && (G.step || tweens.length)) requestAnimationFrame(frame); else looping = false;
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  tall = h > w;
+  [W, H] = G.size ? G.size(tall) : tall ? [760, 1100] : [1200, 660];
+  const s = Math.min((w - 12) / W, (h - BAR - 10) / H);
+  view = { s, ox: (w - W * s) / 2, oy: BAR + (h - BAR - 6 - H * s) / 2 };
+  ratio = Math.min(devicePixelRatio || 1, (G.step ? 1500 : 1920) / Math.max(w, h)) * quality;
+  for (const cv of [backCv, frontCv]) { cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+  if (G.ready && G.layout) G.layout();
+  paintBack(); paint();
+}
+
+// ---- The bar at the top ----
+const hudItems = {};
+function hud(name, value) {
+  let e = hudItems[name];
+  if (!e) { const s = document.createElement('span'); s.textContent = name; e = document.createElement('b'); s.append(e); $('bar').insertBefore(s, $('pause')); hudItems[name] = e; e.box = s; }
+  e.box.hidden = value === null;
+  if (e.old !== value) { e.old = value; e.textContent = value; }
+}
+
+// ---- Touch ----
+const at = e => [(e.clientX - view.ox) / view.s, (e.clientY - view.oy) / view.s];
+let pressed = new Map();
+frontCv.addEventListener('pointerdown', e => {
+  if (state !== 'play') return;
+  const [x, y] = at(e);
+  const z = zones.slice().reverse().find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+  if (z) { z.fn(x, y, e.pointerId); redraw(); return; }
+  pressed.set(e.pointerId, 1);
+  try { frontCv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (G.down) { G.down(x, y, e.pointerId); redraw(); }
+});
+frontCv.addEventListener('pointermove', e => { if (state === 'play' && pressed.has(e.pointerId) && G.move) { G.move(...at(e), e.pointerId); redraw(); } });
+for (const type of ['pointerup', 'pointercancel']) frontCv.addEventListener(type, e => {
+  if (!pressed.delete(e.pointerId)) return;
+  if (state === 'play' && G.up) { G.up(...at(e), e.pointerId, type === 'pointercancel'); redraw(); }
+});
+
+// ---- Menu, pause, end, saved game ----
+function saveGame() { if (G.save && (state === 'play' || state === 'paused')) { const d = G.save(); store.set('game', d ? { opt: { ...opt }, d } : null); } }
+function options() {
+  const box = $('setup'); box.textContent = '';
+  for (const o of G.options || []) {
+    if (opt[o.id] === undefined) { const v = store.get('opt.' + o.id, o.def || 0); opt[o.id] = Number.isInteger(v) && v >= 0 && v < o.choices.length ? v : o.def || 0; }
+    const p = document.createElement('p'); p.className = 'name'; p.textContent = o.label;
+    const r = document.createElement('div'); r.className = 'row';
+    o.choices.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', opt[o.id] === i); b.onclick = () => { opt[o.id] = i; store.set('opt.' + o.id, i); options(); }; r.append(b); });
+    box.append(p, r);
+  }
+  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = G.fresh || 'New game'; b.onclick = () => begin(null); box.append(b);
+}
+function begin(saved) {
+  tweens = []; pressed.clear();
+  if (saved) Object.assign(opt, saved.opt);
+  G.ready = false; G.start(saved ? saved.d : null); G.ready = true;
+  fullScreen(); play(); resize(); saveGame();
+}
+function play() { state = 'play'; $('panel').hidden = true; frames = frameTime = slow = 0; keepAwake(); if (G.step || tweens.length) run(); else redraw(); if (G.wake) G.wake(); }
+function showMenu() {
+  if (state === 'paused') saveGame();
+  state = 'menu'; tweens = [];
+  const s = store.get('game', null); options();
+  panel(G.title, G.intro, s ? 'Continue' : '', s ? () => { try { begin(s); } catch (e) { store.set('game', null); showMenu(); } } : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  if (G.up) for (const id of pressed.keys()) G.up(-1e4, -1e4, id, true);
+  pressed.clear(); saveGame(); state = 'paused';
+  panel('Paused', G.save ? G.saved || 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
+}
+function end(title, message) {
+  if (state !== 'play') return;
+  state = 'over'; tweens = []; store.set('game', null); paint();
+  panel(title, message, 'Play again', () => begin(null), false);
+}
+// Keep the best result. Returns a sentence about it.
+function best(id, value, low) {
+  const old = store.get('best.' + id, null), better = old === null || (low ? value < old : value > old);
+  if (better) store.set('best.' + id, value);
+  return better ? 'This is your best result.' : 'Your best is ' + old + '.';
+}
+const good = () => tune([523, 784]), win = () => tune([392, 523, 659, 784]), bad = () => tone(200, 110, 0.25, 0.25, 'triangle'), tick = () => tone(420, 380, 0.05, 0.18, 'triangle');
+function boot() { options(); resize(); showMenu(); addEventListener('resize', resize); }
+
+// ---- The game ----
+// The table is 600 by 900 with player 1 at the bottom. In landscape the table turns on its side.
+const TW = 600, TH = 900, COL = ['#e4573d', '#f2b53a'], GOAL = 11;
+let bats, ball, score, serve, wait, hold, sparks, msg, rally;
+const scale = () => tall ? Math.min(1.2, (H - 70) / (TH + 100)) : 1, view2 = () => tall ? { s: 1.06, k: 0 } : { s: 1.1, k: 1 };
+// from the screen to the table
+const toTable = (x, y) => { const v = view2(); return v.k ? [TW / 2 + (y - H / 2) / v.s * 1, TH / 2 - (x - W / 2) / v.s] : [TW / 2 + (x - W / 2) / v.s, TH / 2 + (y - H / 2) / v.s]; };
+const toScreen = (x, y) => { const v = view2(); return v.k ? [W / 2 - (y - TH / 2) * v.s, H / 2 + (x - TW / 2) * v.s] : [W / 2 + (x - TW / 2) * v.s, H / 2 + (y - TH / 2) * v.s]; };
+function place() { const p = serve % 4 < 2 ? 0 : 1; ball = { x: TW / 2 + rnd(-120, 120), y: TH / 2, vx: 0, vy: 0, to: p, spin: 0, slip: 0 }; wait = 1; rally = 0; }
+G = {
+  title: 'Table tennis', intro: 'Slide your bat to hit the ball. Move the bat sideways as you hit to make the ball curve. The first player with 11 points wins, with a lead of 2.',
+  size: t => t ? [760, 1130] : [1200, 670],
+  options: [{ id: 'players', label: 'Players', choices: ['1 player', '2 players'], def: 1 },{ id: 'level', label: 'Computer level', choices: ['Easy', 'Medium', 'Hard'] }],
+  start(s) { bats = [{ x: TW / 2, y: TH - 40, vx: 0, px: TW / 2 }, { x: TW / 2, y: 40, vx: 0, px: TW / 2 }]; score = s ? s.score : [0, 0]; serve = score[0] + score[1]; hold = new Map(); sparks = []; msg = ''; place(); },
+  save: () => ({ score }),
+  layout() { if (hold) hold.clear(); },
+  back(g) { const [a, b] = toScreen(0, 0), [d, e] = toScreen(TW, TH), x = Math.min(a, d), y = Math.min(b, e), w = Math.abs(a - d), h = Math.abs(b - e); rr(x - 8, y - 8, w + 16, h + 16, 8, '#0f1f27', g); rr(x, y, w, h, 4, '#1f7a8c', g); g.strokeStyle = '#eaf5f7'; g.lineWidth = 6; g.strokeRect(x + 3, y + 3, w - 6, h - 6); const L = (p, q, r, s, col, k) => line([toScreen(p, q), toScreen(r, s)], col, k, g); L(TW / 2, 0, TW / 2, TH, 'rgba(234,245,247,.5)', 3); L(-20, TH / 2, TW + 20, TH / 2, '#0f1f27', 12); L(-20, TH / 2, TW + 20, TH / 2, '#eaf5f7', 5); },
+  step(dt) {
+    sparks.forEach(s => { s.t -= dt; }); sparks = sparks.filter(s => s.t > 0); if (!opt.players) { const b = bats[1], sp = [330, 480, 680][opt.level]; let tx = TW / 2; if (ball.vy < 0) { tx = ball.x + ball.vx * Math.max(0, (ball.y - 60) / -ball.vy) * [0.5, 0.8, 0.95][opt.level] + ball.slip; } b.x += clamp(tx - b.x, -sp * dt, sp * dt); }
+    bats.forEach(b => { b.x = clamp(b.x, 40, TW - 40); b.vx = b.vx * 0.7 + (b.x - b.px) / dt * 0.3; b.px = b.x; });
+    if (wait > 0) { wait -= dt; if (wait <= 0) { msg = ''; if (Math.max(...score) >= GOAL && Math.abs(score[0] - score[1]) > 1) { const w = score[0] > score[1] ? 0 : 1; win(); end(opt.players ? 'Player ' + (w + 1) + ' wins' : w ? 'The computer wins' : 'You win', 'The score is ' + score[0] + ' to ' + score[1] + '.'); return; } if (ball.out) { place(); return; } ball.vy = (ball.to ? -1 : 1) * 380; ball.vx = rnd(-110, 110); } return; }
+    ball.vx += ball.spin * dt; ball.x += ball.vx * dt; ball.y += ball.vy * dt; if (ball.x < 14 || ball.x > TW - 14) { ball.x = clamp(ball.x, 14, TW - 14); ball.vx *= -0.92; ball.spin *= -0.4; tone(300, 280, 0.05, 0.12, 'triangle'); }
+    bats.forEach((b, p) => { const toward = p ? ball.vy < 0 : ball.vy > 0; if (toward && Math.abs(ball.y - b.y) < 24 && Math.abs(ball.x - b.x) < 74) { rally++; const v = Math.min(1050, 420 + rally * 28), off = (ball.x - b.x) / 74, a = off * 0.75; ball.vy = (p ? 1 : -1) * v * Math.cos(a); ball.vx = v * Math.sin(a) + clamp(b.vx, -900, 900) * 0.12; ball.slip = rnd(-1, 1) * ([48, 34, 24][opt.level] + rally * [5, 3, 1.8][opt.level]); ball.spin = clamp(-b.vx * 0.55, -420, 420); ball.y = b.y + (p ? 26 : -26); sparks.push({ x: ball.x, y: ball.y, t: 0.25 }); tone(520 + p * 90, 460, 0.07, 0.25, 'square'); } });
+    if (ball.y < -30 || ball.y > TH + 30) { const w = ball.y < 0 ? 0 : 1; score[w]++; serve++; msg = opt.players ? 'Point: player ' + (w + 1) : w ? 'Point: computer' : 'Your point'; ball.out = true; wait = 1.1; if (w && !opt.players) bad(); else good(); saveGame(); }
+  },
+  draw() {
+    const v = view2(), n = (t, x, y, size, col, p) => { const [a, b] = toScreen(x, y); c.save(); c.translate(a, b); if (tall && p && opt.players) c.rotate(Math.PI); text(t, 0, 0, size, col, 'center', 800); c.restore(); };
+    n(score[0], tall ? 90 : 90, TH / 2 + 80, 76, 'rgba(255,255,255,.55)', 0); n(score[1], tall ? TW - 90 : 90, TH / 2 - 80, 76, 'rgba(255,255,255,.55)', 1);
+    sparks.forEach(s => ring(...toScreen(s.x, s.y), 50 - s.t * 140, 'rgba(255,255,255,' + s.t * 3 + ')', 5));
+    bats.forEach((b, p) => { const a = toScreen(b.x - 48, b.y), d = toScreen(b.x + 48, b.y), e = toScreen(b.x, b.y), f = toScreen(b.x, b.y + (p ? -44 : 44)); line([e, f], '#a9743f', 20); line([a, d], '#0f1f27', 34 * v.s); line([a, d], COL[p], 25 * v.s); });
+    if (!ball.out) { const [x, y] = toScreen(ball.x, ball.y); dot(x + 4, y + 8, 15, 'rgba(0,0,0,.3)'); dot(x, y, 15, '#fff'); if (wait > 0) ring(x, y, 20 + wait * 40, 'rgba(255,255,255,.5)', 4); }
+    if (msg) { rr(W / 2 - 170, H / 2 - 36, 340, 72, 14, 'rgba(15,31,39,.9)'); text(msg, W / 2, H / 2 + 1, 32, '#fff'); }
+  },
+  down(x, y, id) { const p = side(x, y); if (![...hold.values()].some(h => h.p === p)) hold.set(id, { p, x: toTable(x, y)[0], b: bats[p].x }); },
+  move(x, y, id) { const h = hold.get(id); if (h) bats[h.p].x = clamp(h.b + (toTable(x, y)[0] - h.x) * 1.25, 40, TW - 40); },
+  up(x, y, id) { hold.delete(id); }
+};
+const side = (x, y) => !opt.players ? 0 : tall ? y < H / 2 ? 1 : 0 : x < W / 2 ? 0 : 1;
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

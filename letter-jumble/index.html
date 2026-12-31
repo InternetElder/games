@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Letter jumble</title>
+<meta name="theme-color" content="#e9e6fa">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #e9e6fa; --ink: #25214a; --main: #5446b8; --focus: #f2a93b; --pause: #3a3085; --shade: #e9e6fac8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  canvas { position: absolute; left: 0; top: 0; touch-action: none; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 4px 12px; display: flex; align-items: center; gap: 24px; pointer-events: none; font-weight: 600; white-space: nowrap; }
+  #bar b { font-size: 24px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  #bar #pause { pointer-events: auto; margin-left: auto; flex: none; }
+  #setup { display: grid; gap: 10px; }
+  #setup .name { margin: 4px 0 -2px; }
+  #setup .row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  @media (max-width: 620px) { #bar { gap: 12px; font-size: 14px; } #bar b { font-size: 18px; margin-left: 4px; } }
+</style>
+</head>
+<body>
+<canvas id="back"></canvas>
+<canvas id="front"></canvas>
+<div id="bar"><button id="pause" aria-label="Pause"></button></div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup"></div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('letterjumble.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('letterjumble.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- Shared helpers: screen, drawing, touch, options, saved games ----
+let G = null;                 // the game: { title, intro, options, size, start, draw, step, down, move, up, save, back }
+let state = 'menu', W = 1200, H = 660, tall = false, view = { s: 1, ox: 0, oy: 0 }, quality = 1, ratio = 1;
+const BAR = 64, opt = {}, backCv = $('back'), frontCv = $('front');
+const bc = backCv.getContext('2d'), c = frontCv.getContext('2d');
+const rnd = (a, b) => a + Math.random() * (b - a), int = n => Math.floor(Math.random() * n), pick = a => a[int(a.length)];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const range = n => Array.from({ length: n }, (_, i) => i);
+
+function rr(x, y, w, h, r, color, g = c) { // a box with round corners
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  if (color) { g.fillStyle = color; g.fill(); }
+}
+function dot(x, y, r, color, g = c) { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.fill(); }
+function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); }
+function line(pts, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
+function poly(pts, color, g = c) { g.fillStyle = color; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.fill(); }
+function text(t, x, y, size, color, align = 'center', weight = 700, g = c) { g.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, x, y); }
+function wrap(t, x, y, width, size, color, align = 'center', weight = 600, gap = 1.3) { // several lines, returns the next y
+  c.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif';
+  const out = []; let l = '';
+  for (const w of String(t).split(' ')) { if (l && c.measureText(l + ' ' + w).width > width) { out.push(l); l = w; } else l = l ? l + ' ' + w : w; }
+  out.push(l);
+  out.forEach((s, i) => text(s, x, y + i * size * gap, size, color, align, weight));
+  return y + out.length * size * gap;
+}
+
+// Buttons on the canvas. Each draw makes the list again.
+let zones = [];
+function button(x, y, w, h, label, fn, o = {}) {
+  rr(x, y, w, h, o.r === undefined ? 10 : o.r, o.on ? (o.onColor || 'rgb(255,255,255)') : (o.color || '#e3e6ea'));
+  if (label) text(label, x + w / 2, y + h / 2 + 1, o.size || Math.min(26, h * 0.42), o.on ? (o.onInk || '#1d2b33') : (o.ink || '#1d2b33'));
+  if (!o.off) zones.push({ x, y, w, h, fn });
+}
+
+// ---- Drawing on demand and in a loop ----
+let looping = false, wanted = false, last = 0, frames = 0, frameTime = 0, slow = 0, tweens = [];
+function redraw() { if (!wanted && !looping) { wanted = true; requestAnimationFrame(() => { wanted = false; if (!looping) paint(); }); } }
+function paint() {
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, frontCv.width, frontCv.height);
+  c.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  zones = []; c.globalAlpha = 1;
+  if (G.ready) G.draw();
+}
+function paintBack() {
+  bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalAlpha = 1;
+  bc.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); bc.fillRect(0, 0, backCv.width, backCv.height);
+  bc.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  if (G.back) G.back(bc);
+}
+// tween(time, each frame with 0 to 1, at the end)
+function tween(time, each, done) { tweens.push({ t: 0, time: calm ? 0.01 : time, each, done }); run(); }
+const busy = () => tweens.length > 0;
+function run() { if (!looping && state === 'play') { looping = true; last = performance.now(); requestAnimationFrame(frame); } }
+function frame(now) {
+  if (state !== 'play') { looping = false; paint(); return; }
+  const real = Math.max(0, (now - last) / 1000), dt = Math.min(real, 0.05); last = now;
+  if (tweens.length) {
+    const list = tweens; tweens = [];
+    for (const t of list) { t.t += dt; const k = Math.min(1, t.t / t.time); if (t.each) t.each(k); if (k < 1) tweens.push(t); else if (t.done) t.done(); }
+  }
+  if (G.step && state === 'play') G.step(dt);
+  paint();
+  if (G.step) { // if the device is slow, draw with fewer pixels
+    frames++; frameTime += real;
+    if (frameTime >= 1) { slow = frames / frameTime < 45 ? slow + 1 : 0; frames = frameTime = 0; if (slow >= 3 && quality > 0.5) { quality -= 0.2; slow = 0; resize(); } }
+  }
+  if (state === 'play' && (G.step || tweens.length)) requestAnimationFrame(frame); else looping = false;
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  tall = h > w;
+  [W, H] = G.size ? G.size(tall) : tall ? [760, 1100] : [1200, 660];
+  const s = Math.min((w - 12) / W, (h - BAR - 10) / H);
+  view = { s, ox: (w - W * s) / 2, oy: BAR + (h - BAR - 6 - H * s) / 2 };
+  ratio = Math.min(devicePixelRatio || 1, (G.step ? 1500 : 1920) / Math.max(w, h)) * quality;
+  for (const cv of [backCv, frontCv]) { cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+  if (G.ready && G.layout) G.layout();
+  paintBack(); paint();
+}
+
+// ---- The bar at the top ----
+const hudItems = {};
+function hud(name, value) {
+  let e = hudItems[name];
+  if (!e) { const s = document.createElement('span'); s.textContent = name; e = document.createElement('b'); s.append(e); $('bar').insertBefore(s, $('pause')); hudItems[name] = e; e.box = s; }
+  e.box.hidden = value === null;
+  if (e.old !== value) { e.old = value; e.textContent = value; }
+}
+
+// ---- Touch ----
+const at = e => [(e.clientX - view.ox) / view.s, (e.clientY - view.oy) / view.s];
+let pressed = new Map();
+frontCv.addEventListener('pointerdown', e => {
+  if (state !== 'play') return;
+  const [x, y] = at(e);
+  const z = zones.slice().reverse().find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+  if (z) { z.fn(x, y, e.pointerId); redraw(); return; }
+  pressed.set(e.pointerId, 1);
+  try { frontCv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (G.down) { G.down(x, y, e.pointerId); redraw(); }
+});
+frontCv.addEventListener('pointermove', e => { if (state === 'play' && pressed.has(e.pointerId) && G.move) { G.move(...at(e), e.pointerId); redraw(); } });
+for (const type of ['pointerup', 'pointercancel']) frontCv.addEventListener(type, e => {
+  if (!pressed.delete(e.pointerId)) return;
+  if (state === 'play' && G.up) { G.up(...at(e), e.pointerId, type === 'pointercancel'); redraw(); }
+});
+
+// ---- Menu, pause, end, saved game ----
+function saveGame() { if (G.save && (state === 'play' || state === 'paused')) { const d = G.save(); store.set('game', d ? { opt: { ...opt }, d } : null); } }
+function options() {
+  const box = $('setup'); box.textContent = '';
+  for (const o of G.options || []) {
+    if (opt[o.id] === undefined) { const v = store.get('opt.' + o.id, o.def || 0); opt[o.id] = Number.isInteger(v) && v >= 0 && v < o.choices.length ? v : o.def || 0; }
+    const p = document.createElement('p'); p.className = 'name'; p.textContent = o.label;
+    const r = document.createElement('div'); r.className = 'row';
+    o.choices.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', opt[o.id] === i); b.onclick = () => { opt[o.id] = i; store.set('opt.' + o.id, i); options(); }; r.append(b); });
+    box.append(p, r);
+  }
+  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = G.fresh || 'New game'; b.onclick = () => begin(null); box.append(b);
+}
+function begin(saved) {
+  tweens = []; pressed.clear();
+  if (saved) Object.assign(opt, saved.opt);
+  G.ready = false; G.start(saved ? saved.d : null); G.ready = true;
+  fullScreen(); play(); resize(); saveGame();
+}
+function play() { state = 'play'; $('panel').hidden = true; frames = frameTime = slow = 0; keepAwake(); if (G.step || tweens.length) run(); else redraw(); if (G.wake) G.wake(); }
+function showMenu() {
+  if (state === 'paused') saveGame();
+  state = 'menu'; tweens = [];
+  const s = store.get('game', null); options();
+  panel(G.title, G.intro, s ? 'Continue' : '', s ? () => { try { begin(s); } catch (e) { store.set('game', null); showMenu(); } } : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  if (G.up) for (const id of pressed.keys()) G.up(-1e4, -1e4, id, true);
+  pressed.clear(); saveGame(); state = 'paused';
+  panel('Paused', G.save ? G.saved || 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
+}
+function end(title, message) {
+  if (state !== 'play') return;
+  state = 'over'; tweens = []; store.set('game', null); paint();
+  panel(title, message, 'Play again', () => begin(null), false);
+}
+// Keep the best result. Returns a sentence about it.
+function best(id, value, low) {
+  const old = store.get('best.' + id, null), better = old === null || (low ? value < old : value > old);
+  if (better) store.set('best.' + id, value);
+  return better ? 'This is your best result.' : 'Your best is ' + old + '.';
+}
+const good = () => tune([523, 784]), win = () => tune([392, 523, 659, 784]), bad = () => tone(200, 110, 0.25, 0.25, 'triangle'), tick = () => tone(420, 380, 0.05, 0.18, 'triangle');
+function boot() { options(); resize(); showMenu(); addEventListener('resize', resize); }
+
+// ---- The game ----
+const WORDS = {"4":"that your have know here they like come well want good will when back look been some tell down then make more very give only help even call talk into find wait work home than away long nice fine kind girl stay baby mind next dead hold move seen head knew many play wife took hope hard gone both door such face five hand year soon four true jack gave week word wish lady walk rest also half pick body high book fact glad city full sick hour whoa food luck hair hang pull plan safe date seem lord king poor feet fall bill road mike less ball mama dude club pain boat fair song sell quit kept fool dark land cute army paid card bank test born fish join trip mark rich gold mess soul beer area kick joke fell cash park wall jail push jump hide suit holy nine film tree foot gift sake roll upon type wine nick neck grow wind hole wild lock burn cell band copy warm sold hall camp duty hero rain huge crew plus dumb size cook bird cake fill desk pack jury main papa milk held ugly bite wash bell dean hook hill pair mail onto fake pray unit roof babe base firm whom suck rent buck jerk ally tall tiny gate soft swim harm blew matt rush bond gang farm grew load loss dump ruin wise pink hung bull wood lily woke flat bone thee bike hunt taxi dirt navy data tank warn yard drew duke pure duck doll fail belt wide deck pity thou punk boom zero deny wave wore skip horn cure zack chip sand cage wing zone bang loan soda mask beef pipe ease bout mall vice coke yell noon iron lack clue flag tent term bail mass wipe goal tube chat buzz tune exit fort flew hood junk soap pour rice bend gene port foul flip corn debt self cave gain chop exam pile whip hawk task pump bump lawn fond coma dull dime hail jazz chef frog pill hart lend lazy plot ford dish boot lick ouch torn pope fund pork root twin coop worm worn acid menu scum oath core silk dock bait bald envy mill cent poet grey chew cart sock obey oven fork beam fame fold hack solo rank drum lung pony mole rash tuck mere auto unto hush bass bold heel monk melt tick bent glen folk fuss herd cord mule myth crab echo chow swan urge memo mice","5":"about think going gonna where would sorry thank maybe again other after their money place hello leave every might house wanna which world guess woman found whole haven while start happy watch bring since alone stuff until honey worry check crazy phone drink young party stand water story close funny fight ahead women truth blood daddy along front hurry clear white black light frank child order alive music power touch lucky sound taken catch sense write human piece uncle known movie class quick broke major mouth marry meant fault lunch paper hotel buddy agent court floor eight month given train cover peter count lying dress voice short proud smell enjoy harry store judge radio drunk offer scene third group truck crime force prove spent peace round dirty carry smoke knock awful grand laugh doubt twice whose glass press brown admit extra angry bunch visit clock guard often silly reach beach worst track river cross queen fresh price stole magic level tight final match chair above cream enemy build teeth coach heavy trick empty apart knife shirt faith blind sight allow madam kinda grace older loose local shame video built threw block guest shake merry sugar total rough crowd usual paint spell smith truly candy legal aware radar bless noise fancy proof issue crane pizza toast crack grant began model staff brave demon storm style alarm enter punch focus drove lower witch plant joint birth wheel giant juice awake kitty pilot lover wound sally event actor grave scary chick stood stock claim mercy robin piano avoid penny thief bride lousy apple pulse couch sandy owner royal photo shift exact image maria prize panic plain union cable fruit cliff value chuck glory shine booth drama print fever trunk climb cabin metal gimme fifth mouse bravo fifty cheer chose title bunny tiger bound bible prime eaten motel guide wagon ranch alien patch fully opera salad bundy youth crush grass fairy suite alley chill blast fence poker civil blown dough clown rocky daily basic belly pitch flash gross badge champ guilt skull noble habit adult shown towel frame thick brand theme pound drill crown wreck tooth daisy baron sheep equal shell shove motor goose limit cigar clerk award rusty scout drank minor hatch lobby bingo apply diner handy robot entry brass widow upper crawl vault basis bacon thumb mount spoil eagle puppy alike whale patty delay fetch booze comic grief sixth holly drawn drown fleet forty begun blond album brick glove vodka novel fraud skirt inner dummy mummy blank sworn bench porch quote niece smack chart chaos flush error amber faint bonus stunt snack flame cargo swamp stall fluid whack creek cough cease petty burst slice woody dizzy horny alibi prior depth yacht alpha ankle skill ditch minus arrow groom shiny vital dodge risky shaft sunny spite hunch nicer jolly chess occur aisle olive draft jewel bully rally cheek jelly weigh fatal harsh elder hobby label razor messy clamp theft psych logic rabbi jeans ninth stark choke naive click drift quest canal hairy tasty erase bluff essay pinch cloth bribe dolly stamp plaza cycle","6":"really little people should before better around always father coming enough mother trying pretty matter excuse family myself school saying having second forget nobody doctor anyone happen afraid chance number taking change anyway police couple making person inside office dinner almost behind moment stupid either though answer living coffee figure asking follow moving become rather unless giving secret handle future longer finish forgot choice across caught system charge middle strong window record bought letter entire lawyer summer hungry during attack ground honest single broken public normal church french bother prison pardon double plenty guilty action eating flight notice within fellow camera heaven gotten bigger client crying accept corner acting hardly bottle flying decide bottom hoping spirit cousin memory beauty lately choose advice became driver weapon simply bridge closer ticket animal career nature famous breath common afford bright belong taught faster hiding paying beyond martin settle lonely shower health island easier cheese planet bullet target sooner remind weight market throat junior pocket genius stolen yellow county nearly monkey sudden babies jacket social bodies dating damage repeat buying prefer energy safety lesson freeze riding engine square access female season spring winner madame tongue harder saving invite affair borrow toilet member theory button switch decent higher dollar surely clever garage regret closet policy twenty knight fought mighty fourth winter mostly likely object create proper outfit slowly loving valley amount poison mirror effect vision honour writer screen appear studio toward miller wallet flower turkey easily jungle suffer orange expert manage hidden remove highly shadow estate refuse rabbit thrown casino potter series assure launch spoken script agency effort commit dragon palace cowboy motion twelve arrive supply league joking favour museum firing hunter cancel smooth modern chosen device jersey tunnel insist victor temple rotten cooper actual liquor border thirty legend circus trauma turtle fallen avenue bishop cookie crisis nephew gentle filthy sucker behave powder locker walker prayer gather deputy stress merely guitar makeup frozen beside anyhow timing degree urgent warren scotch status relief coward cotton admire attend rubber clinic skinny polite blonde oxygen combat sherry unique tennis muscle cherry poetry motive cattle waiter basket useful appeal eleven parade string empire inform soccer hammer sailor peanut purple cruise tragic accent hollow behalf permit magnum beaten tattoo needle farmer rocket comedy dining reckon picnic carpet divine manner hockey visual active temper pillow defeat serial shrink potato affect bitter laying bureau creepy brandy safely wisdom column profit rhythm facing salary banana subway barrel wizard kindly collar fixing parole unlike worthy misery sunset driven locate ballet random burger injury august louder branch budget bucket nicely butler deadly pencil bounce unfair humble retire absurd copies kidney polish punish mortal helmet awhile impact triple maniac oldest reveal debate upside fairly horror betray coffin gently hopper ritual gamble pepper waking cannon shrimp colour morgue symbol sleepy forbid fisher nickel granny thrill formal plague native mature larger canyon shield weaver versus breeze violet manual bubble chapel tricky author method lounge saddle gossip liquid pickup belief karate trophy mobile stitch racket income anchor brutal pirate puzzle agenda factor scheme boxing salute liable mutual annual notify wooden bounty savage medium expose cooler length strict narrow volume knives pledge sorrow rarely sponge galaxy proven dreamt melody copper notion salmon kidnap senate growth extend pursue ginger hereby intact wealth cereal global diving liking velvet define willow breach custom dental engage ironic chorus luxury exotic garlic voyage stereo behold banner colony pigeon tomato holler modest hunger","7":"because nothing thought believe through another talking getting someone morning looking tonight without problem already brother working exactly anybody trouble waiting captain against husband telling welcome between brought country running promise special serious playing company leaving himself picture perhaps kidding control suppose calling evening million finally goodbye explain careful officer mistake wedding colonel sitting message forever missing wearing totally certain college history amazing imagine service station forgive private partner walking driving forward machine protect holding putting nervous whether contact patient usually chicken reading weekend sheriff staying mention quickly writing dancing hanging further herself address witness helping support willing breathe destroy mission discuss somehow knowing correct hearing account suspect written command program natural opinion biggest turning pretend manager earlier suggest letting nowhere opening jealous airport finding selling justice project meaning science subject majesty release falling purpose regular someday stomach village prepare heading funeral freedom society divorce picking surgery warning awesome showing burning reality survive clearly example growing fortune obvious traffic process success pulling parking smoking closing concern garbage quarter passing percent cooking request uniform central healthy younger wanting channel unusual courage fishing hitting illegal winning kissing popular robbery federal mystery library package beating vehicle foreign wasting cutting ancient rolling victory yelling holiday hunting century capable warrant diamond awfully failure collect useless journey routine passion receive frankly enemies custody ability attempt hurting laundry revenge scratch contest fashion plastic quality therapy surface express highway marshal ringing assault concert fifteen vampire foolish provide comfort smiling current council trigger factory violent average liberty alcohol admiral network unhappy charity surgeon version fantasy classic crystal perform greater landing advance selfish confess apology kicking romance arrange whistle kingdom unknown privacy painful squeeze begging balance product stretch hostage pattern confirm benefit awkward jumping counsel testify costume anxious culture sweater packing species similar leather emperor operate replace citizen smaller western thunder session halfway digging musical complex monitor prevent messing despite propose blanket profile shaking comment chamber capital typical realise happier battery academy quietly episode thirsty fooling helpful buddies joining bargain buffalo psychic chapter chopper shelter loyalty beneath perfume theatre approve include billion luggage disturb conduct massage produce extreme verdict heather phoenix concept pumpkin instant eternal arguing require worries capture traitor payment measure lecture curtain naughty happily impress intense praying warrior shortly massive examine shining explode seventh filling pacific connect develop autopsy hallway bearing retreat sailing studies amusing closely popcorn magical washing lighter journal storage reunion mankind goddess visitor primary balloon distant vicious tension banging comrade display butcher lunatic compete madness betting haircut compare ceiling cabinet emotion arrival footage harmony genuine sixteen judging minimum scandal improve abandon needing recover worship defence rainbow scaring whisper largest welfare formula embassy sausage maximum aspirin passage content legally exhibit embrace genetic expense consent gesture receipt bathing ruining logical wealthy sucking achieve balcony illness honesty platoon quicker amongst pursuit tobacco cleaner speaker gravity teenage jackass anxiety lottery circuit wishing element endless feather bicycle amateur airline robbing involve mansion mustard carrier luckily healing initial backing convict nursing absence elegant bourbon baggage screech explore cavalry bedtime drunken camping hottest pudding heavily stadium bathtub lawsuit contain fiction ketchup antique rushing furious sincere pouring lighten shorter","8":"anything remember yourself together somebody tomorrow actually business thinking probably whatever everyone question children daughter hospital straight possible watching building birthday security terrible personal surprise anywhere evidence accident pleasure standing marriage position fighting upstairs speaking starting sergeant bathroom sleeping computer suddenly decision innocent pressure drinking consider laughing pregnant complete interest continue possibly greatest practice bringing horrible breaking although terrific military attorney princess national football planning strength mountain romantic training powerful language whenever exciting familiar criminal medicine sometime property magazine handsome vacation checking goodness contract positive shopping schedule bleeding wherever painting throwing nonsense carrying midnight original honestly physical stranger governor grateful changing shoulder attitude friendly recently negative distance audience universe baseball stealing spending location elevator pathetic gorgeous official terribly precious prisoner violence becoming cleaning families material sandwich downtown separate counting creature directly progress basement pleasant approach district champion presence transfer sentence fabulous reporter learning exchange homework entirely swimming delivery studying stronger ordinary convince division minister standard dreaming lifetime specific exercise darkness touching incident disaster electric enjoying argument describe starving campaign generous gambling politics occasion operator worrying dropping identify response normally marrying solution ceremony dressing corporal entrance valuable visiting patience homicide offering opposite meantime knocking movement freaking shouting sticking facility headache supplies religion audition laughter cheering struggle freezing paradise tracking superior identity maintain properly activity mistaken catching complain catholic covering railroad critical graduate mistress chairman treating sunshine engineer industry splendid southern employee entering waitress roommate elephant chemical handling absolute slightly applause peaceful helpless annoying assuming function boarding analysis register election everyday cocktail stubborn clothing strictly guessing paranoid homeless multiple adorable passport salesman narrator enormous priority document survival dynamite envelope constant festival screwing bachelor internal dramatic announce necklace blessing humanity floating daylight delicate previous strategy aircraft farewell civilian glorious stinking telegram alliance faithful somewhat recovery crawling kindness hopeless appetite barbecue contrary weakness quitting lipstick proposal almighty conflict crossing cemetery sexually harmless increase threaten invasion software approval sequence sympathy indicate pointing illusion sweating congress courtesy capacity allergic reaching disgrace surgical dreadful password grandson sneaking climbing accurate forehead disguise bracelet relative addition arriving insanity terminal instinct magician peculiar protocol umbrella carriage concrete shepherd injuries guidance freshman precinct spinning distress ordering drowning inviting gracious disorder calendar carnival northern compound memorial nowadays guardian lonesome intimate stepping tolerate semester fountain domestic dispatch avoiding hardware sensible nickname"};
+let word, tiles, put, score, count, helps, shake = 0;   // tiles: letters in mixed order, put: which tile is in each place
+const TOTAL = 10, len = () => [4 + int(2), 6, 7 + int(2)][opt.level];
+function next() { word = pick(WORDS[len()].split(' ')); do tiles = shuffle(word.split('')); while (tiles.join('') === word); put = Array(word.length).fill(-1); helps = 0; }
+G = {
+  title: 'Letter jumble', intro: 'The letters of a word are mixed. Tap the letters to put them in the right order. Solve 10 words. Each use of help costs 2 points.',
+  options: [{ id: 'level', label: 'Level', choices: ['Easy', 'Medium', 'Hard'] }],
+  start(s) { if (s) ({ word, tiles, put, score, count, helps } = s); else { score = 0; count = 1; next(); } show(); },
+  save: () => ({ word, tiles, put, score, count, helps }),
+  draw() {
+    const n = word.length, s = Math.min(130, (W - 20) / n), x0 = (W - s * n) / 2, y1 = tall ? 230 : 90, y2 = tall ? 480 : 290;
+    range(n).forEach(i => { const x = x0 + i * s + shake; rr(x + 5, y1, s - 10, s - 10, 16, 'rgba(84,70,184,.16)'); if (put[i] >= 0) { const f = i < helps; button(x + 5, y1, s - 10, s - 10, tiles[put[i]].toUpperCase(), () => take(i), { color: f ? '#2f7a4d' : '#5446b8', ink: '#fff', size: s * 0.52, r: 16, off: f }); } });
+    tiles.forEach((l, i) => { if (!put.includes(i)) { rr(x0 + i * s + 5, y2 + 5, s - 10, s - 10, 16, '#b9b2e0'); button(x0 + i * s + 5, y2, s - 10, s - 10, l.toUpperCase(), () => add(i), { color: '#fff', ink: '#25214a', size: s * 0.52, r: 16 }); } });
+    const bw = tall ? 230 : 240, bx = (W - bw * 3 - 24) / 2, by = tall ? 740 : 500; [['Mix', mix], ['Clear', () => { put = put.map((v, i) => i < helps ? v : -1); }], ['Help', help]].forEach(([t, f], i) => button(bx + i * (bw + 12), by, bw, 86, t, f, { color: '#cfc9f2', size: 28 })); button(W / 2 - 120, by + 100 - (tall ? 0 : 6), 240, 58, 'Skip this word', skip, { color: 'rgba(0,0,0,0)', size: 21, ink: '#5446b8' });
+  }
+};
+const show = () => { hud('Word', Math.min(count, TOTAL) + ' of ' + TOTAL); hud('Score', score); };
+function take(i) { if (busy()) return; put[i] = -1; tick(); }
+function add(i) { if (busy()) return; const k = put.indexOf(-1); if (k < 0) return; put[k] = i; tick(); check(); }
+function check() { if (put.includes(-1)) return saveGame(); if (put.map(i => tiles[i]).join('') === word) { score += Math.max(1, word.length - helps * 2); good(); show(); tween(0.8, null, more); } else { bad(); tween(0.4, k => { shake = Math.sin(k * 20) * 10 * (1 - k); }, () => { shake = 0; }); } }
+function mix() { if (busy()) return; put = put.map((v, i) => i < helps ? v : -1); const fix = put.slice(0, helps), rest = shuffle(range(word.length).filter(i => !fix.includes(i))).map(i => tiles[i]); tiles = tiles.map((l, i) => fix.includes(i) ? l : rest.pop()); tick(); }
+function help() { if (busy() || helps >= word.length - 1) return; put = put.map((v, i) => i < helps ? v : -1); const j = tiles.findIndex((l, i) => l === word[helps] && !put.includes(i)); put[helps++] = j; tone(600, 700, 0.15, 0.2, 'triangle'); if (helps === word.length - 1) { put[helps] = tiles.findIndex((l, i) => !put.includes(i)); check(); } saveGame(); }
+function skip() { if (busy()) return; helps = word.length; put = []; const used = []; for (const l of word) { const j = tiles.findIndex((q, i) => q === l && !used.includes(i)); used.push(j); put.push(j); } bad(); tween(1.8, null, more); }
+function more() { if (count === TOTAL) { win(); end('10 words done', 'You have ' + score + ' points. ' + best('l' + opt.level, score)); return; } count++; next(); show(); saveGame(); }
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

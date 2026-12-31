@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Star patrol</title>
+<meta name="theme-color" content="#0d1022">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #0d1022; --ink: #e9ecff; --main: #5661d6; --focus: #f2a93b; --pause: #2a2f5c; --shade: #0d1022c8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  canvas { position: absolute; left: 0; top: 0; touch-action: none; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 4px 12px; display: flex; align-items: center; gap: 24px; pointer-events: none; font-weight: 600; white-space: nowrap; }
+  #bar b { font-size: 24px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  #bar #pause { pointer-events: auto; margin-left: auto; flex: none; }
+  #setup { display: grid; gap: 10px; }
+  #setup .name { margin: 4px 0 -2px; }
+  #setup .row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  @media (max-width: 620px) { #bar { gap: 12px; font-size: 14px; } #bar b { font-size: 18px; margin-left: 4px; } }
+</style>
+</head>
+<body>
+<canvas id="back"></canvas>
+<canvas id="front"></canvas>
+<div id="bar"><button id="pause" aria-label="Pause"></button></div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup"></div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('starpatrol.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('starpatrol.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- Shared helpers: screen, drawing, touch, options, saved games ----
+let G = null;                 // the game: { title, intro, options, size, start, draw, step, down, move, up, save, back }
+let state = 'menu', W = 1200, H = 660, tall = false, view = { s: 1, ox: 0, oy: 0 }, quality = 1, ratio = 1;
+const BAR = 64, opt = {}, backCv = $('back'), frontCv = $('front');
+const bc = backCv.getContext('2d'), c = frontCv.getContext('2d');
+const rnd = (a, b) => a + Math.random() * (b - a), int = n => Math.floor(Math.random() * n), pick = a => a[int(a.length)];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const range = n => Array.from({ length: n }, (_, i) => i);
+
+function rr(x, y, w, h, r, color, g = c) { // a box with round corners
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  if (color) { g.fillStyle = color; g.fill(); }
+}
+function dot(x, y, r, color, g = c) { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.fill(); }
+function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); }
+function line(pts, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
+function poly(pts, color, g = c) { g.fillStyle = color; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.fill(); }
+function text(t, x, y, size, color, align = 'center', weight = 700, g = c) { g.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, x, y); }
+function wrap(t, x, y, width, size, color, align = 'center', weight = 600, gap = 1.3) { // several lines, returns the next y
+  c.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif';
+  const out = []; let l = '';
+  for (const w of String(t).split(' ')) { if (l && c.measureText(l + ' ' + w).width > width) { out.push(l); l = w; } else l = l ? l + ' ' + w : w; }
+  out.push(l);
+  out.forEach((s, i) => text(s, x, y + i * size * gap, size, color, align, weight));
+  return y + out.length * size * gap;
+}
+
+// Buttons on the canvas. Each draw makes the list again.
+let zones = [];
+function button(x, y, w, h, label, fn, o = {}) {
+  rr(x, y, w, h, o.r === undefined ? 10 : o.r, o.on ? (o.onColor || 'rgb(255,255,255)') : (o.color || '#e3e6ea'));
+  if (label) text(label, x + w / 2, y + h / 2 + 1, o.size || Math.min(26, h * 0.42), o.on ? (o.onInk || '#1d2b33') : (o.ink || '#1d2b33'));
+  if (!o.off) zones.push({ x, y, w, h, fn });
+}
+
+// ---- Drawing on demand and in a loop ----
+let looping = false, wanted = false, last = 0, frames = 0, frameTime = 0, slow = 0, tweens = [];
+function redraw() { if (!wanted && !looping) { wanted = true; requestAnimationFrame(() => { wanted = false; if (!looping) paint(); }); } }
+function paint() {
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, frontCv.width, frontCv.height);
+  c.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  zones = []; c.globalAlpha = 1;
+  if (G.ready) G.draw();
+}
+function paintBack() {
+  bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalAlpha = 1;
+  bc.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); bc.fillRect(0, 0, backCv.width, backCv.height);
+  bc.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  if (G.back) G.back(bc);
+}
+// tween(time, each frame with 0 to 1, at the end)
+function tween(time, each, done) { tweens.push({ t: 0, time: calm ? 0.01 : time, each, done }); run(); }
+const busy = () => tweens.length > 0;
+function run() { if (!looping && state === 'play') { looping = true; last = performance.now(); requestAnimationFrame(frame); } }
+function frame(now) {
+  if (state !== 'play') { looping = false; paint(); return; }
+  const real = Math.max(0, (now - last) / 1000), dt = Math.min(real, 0.05); last = now;
+  if (tweens.length) {
+    const list = tweens; tweens = [];
+    for (const t of list) { t.t += dt; const k = Math.min(1, t.t / t.time); if (t.each) t.each(k); if (k < 1) tweens.push(t); else if (t.done) t.done(); }
+  }
+  if (G.step && state === 'play') G.step(dt);
+  paint();
+  if (G.step) { // if the device is slow, draw with fewer pixels
+    frames++; frameTime += real;
+    if (frameTime >= 1) { slow = frames / frameTime < 45 ? slow + 1 : 0; frames = frameTime = 0; if (slow >= 3 && quality > 0.5) { quality -= 0.2; slow = 0; resize(); } }
+  }
+  if (state === 'play' && (G.step || tweens.length)) requestAnimationFrame(frame); else looping = false;
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  tall = h > w;
+  [W, H] = G.size ? G.size(tall) : tall ? [760, 1100] : [1200, 660];
+  const s = Math.min((w - 12) / W, (h - BAR - 10) / H);
+  view = { s, ox: (w - W * s) / 2, oy: BAR + (h - BAR - 6 - H * s) / 2 };
+  ratio = Math.min(devicePixelRatio || 1, (G.step ? 1500 : 1920) / Math.max(w, h)) * quality;
+  for (const cv of [backCv, frontCv]) { cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+  if (G.ready && G.layout) G.layout();
+  paintBack(); paint();
+}
+
+// ---- The bar at the top ----
+const hudItems = {};
+function hud(name, value) {
+  let e = hudItems[name];
+  if (!e) { const s = document.createElement('span'); s.textContent = name; e = document.createElement('b'); s.append(e); $('bar').insertBefore(s, $('pause')); hudItems[name] = e; e.box = s; }
+  e.box.hidden = value === null;
+  if (e.old !== value) { e.old = value; e.textContent = value; }
+}
+
+// ---- Touch ----
+const at = e => [(e.clientX - view.ox) / view.s, (e.clientY - view.oy) / view.s];
+let pressed = new Map();
+frontCv.addEventListener('pointerdown', e => {
+  if (state !== 'play') return;
+  const [x, y] = at(e);
+  const z = zones.slice().reverse().find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+  if (z) { z.fn(x, y, e.pointerId); redraw(); return; }
+  pressed.set(e.pointerId, 1);
+  try { frontCv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (G.down) { G.down(x, y, e.pointerId); redraw(); }
+});
+frontCv.addEventListener('pointermove', e => { if (state === 'play' && pressed.has(e.pointerId) && G.move) { G.move(...at(e), e.pointerId); redraw(); } });
+for (const type of ['pointerup', 'pointercancel']) frontCv.addEventListener(type, e => {
+  if (!pressed.delete(e.pointerId)) return;
+  if (state === 'play' && G.up) { G.up(...at(e), e.pointerId, type === 'pointercancel'); redraw(); }
+});
+
+// ---- Menu, pause, end, saved game ----
+function saveGame() { if (G.save && (state === 'play' || state === 'paused')) { const d = G.save(); store.set('game', d ? { opt: { ...opt }, d } : null); } }
+function options() {
+  const box = $('setup'); box.textContent = '';
+  for (const o of G.options || []) {
+    if (opt[o.id] === undefined) { const v = store.get('opt.' + o.id, o.def || 0); opt[o.id] = Number.isInteger(v) && v >= 0 && v < o.choices.length ? v : o.def || 0; }
+    const p = document.createElement('p'); p.className = 'name'; p.textContent = o.label;
+    const r = document.createElement('div'); r.className = 'row';
+    o.choices.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', opt[o.id] === i); b.onclick = () => { opt[o.id] = i; store.set('opt.' + o.id, i); options(); }; r.append(b); });
+    box.append(p, r);
+  }
+  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = G.fresh || 'New game'; b.onclick = () => begin(null); box.append(b);
+}
+function begin(saved) {
+  tweens = []; pressed.clear();
+  if (saved) Object.assign(opt, saved.opt);
+  G.ready = false; G.start(saved ? saved.d : null); G.ready = true;
+  fullScreen(); play(); resize(); saveGame();
+}
+function play() { state = 'play'; $('panel').hidden = true; frames = frameTime = slow = 0; keepAwake(); if (G.step || tweens.length) run(); else redraw(); if (G.wake) G.wake(); }
+function showMenu() {
+  if (state === 'paused') saveGame();
+  state = 'menu'; tweens = [];
+  const s = store.get('game', null); options();
+  panel(G.title, G.intro, s ? 'Continue' : '', s ? () => { try { begin(s); } catch (e) { store.set('game', null); showMenu(); } } : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  if (G.up) for (const id of pressed.keys()) G.up(-1e4, -1e4, id, true);
+  pressed.clear(); saveGame(); state = 'paused';
+  panel('Paused', G.save ? G.saved || 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
+}
+function end(title, message) {
+  if (state !== 'play') return;
+  state = 'over'; tweens = []; store.set('game', null); paint();
+  panel(title, message, 'Play again', () => begin(null), false);
+}
+// Keep the best result. Returns a sentence about it.
+function best(id, value, low) {
+  const old = store.get('best.' + id, null), better = old === null || (low ? value < old : value > old);
+  if (better) store.set('best.' + id, value);
+  return better ? 'This is your best result.' : 'Your best is ' + old + '.';
+}
+const good = () => tune([523, 784]), win = () => tune([392, 523, 659, 784]), bad = () => tone(200, 110, 0.25, 0.25, 'triangle'), tick = () => tone(420, 380, 0.05, 0.18, 'triangle');
+function boot() { options(); resize(); showMenu(); addEventListener('resize', resize); }
+
+// ---- The game ----
+let ship, shots, foes, bolts, drops, bits, wave, score, lives, wait, fire, grab, hurt, stars, shake;
+const SPEC = [{ hp: 1, r: 26, c: '#ef6a5a', p: 10 }, { hp: 2, r: 28, c: '#f0b13c', p: 20 }, { hp: 4, r: 34, c: '#b06ae0', p: 40 }, { hp: 1, r: 22, c: '#4cc9b0', p: 30 }];
+const show = () => { hud('Wave', wave); hud('Score', score); hud('Ships', lives); };
+function newWave() {
+  wait = 0; if (wave % 5 === 0) { const hp = 30 + wave * 7; foes.push({ k: 9, x: W / 2, y: -90, hp, max: hp, r: 78, t: 0, tx: W / 2, ty: 130, cool: 1.5 }); return; }
+  const cols = Math.min(tall ? 6 : 9, 4 + (wave >> 1)), rows = Math.min(4, 2 + (wave / 3 | 0)), gap = Math.min(110, (W - 120) / cols); for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) { const k = wave > 1 && y === 0 ? wave > 5 && x % 2 ? 2 : 1 : 0; foes.push({ k, hp: SPEC[k].hp, r: SPEC[k].r, x: x % 2 ? -60 - y * 40 : W + 60 + y * 40, y: -50, tx: W / 2 + (x - (cols - 1) / 2) * gap, ty: 60 + y * 68, t: -(y * 0.25 + x * 0.07), cool: rnd(1.5, 6) }); }
+  if (wave > 2) for (let i = 0; i < wave / 3; i++) foes.push({ k: 3, hp: 1, r: 22, x: rnd(60, W - 60), y: -60 - i * 160, vx: rnd(-60, 60), vy: 190 + wave * 6, t: 0, dive: true });
+}
+G = {
+  title: 'Star patrol', intro: 'Slide a finger to fly. The ship fires by itself. Catch a star for more shots, or a heart for one more ship. Each fifth wave has a large ship.',
+  options: [{ id: 'level', label: 'Level', choices: ['Easy', 'Medium', 'Hard'] }],
+  start(s) { shots = []; foes = []; bolts = []; drops = []; bits = []; grab = null; hurt = 2; fire = 0; shake = 0; wave = s ? s.wave : 1; score = s ? s.score : 0; lives = s ? s.lives : [5, 4, 3][opt.level]; ship = { x: W / 2, y: 1e4, gun: s ? s.gun : 1 }; wait = 1; show(); },
+  save: () => lives > 0 ? ({ wave, score, lives, gun: ship.gun }) : null,
+  layout() { ship.x = clamp(ship.x, 40, W - 40); ship.y = Math.min(ship.y, H - 70); foes.forEach(f => { if (f.tx) f.tx = clamp(f.tx, 40, W - 40); f.x = clamp(f.x, -60, W + 60); }); },
+  back(g) { for (let i = 0; i < 90; i++) { const x = (i * 0.618034 % 1) * W, y = Math.abs(Math.sin(i * 12.9898) * 43758.5453 % 1) * H; dot(x, y, i % 9 ? 1.6 : 3, i % 5 ? 'rgba(255,255,255,.45)' : 'rgba(150,180,255,.8)', g); } },
+  step(dt) {
+    hurt = Math.max(0, hurt - dt); shake = Math.max(0, shake - dt); fire -= dt; if (fire <= 0) { fire = 0.2; const n = ship.gun; for (let i = 0; i < n; i++) shots.push({ x: ship.x + (i - (n - 1) / 2) * 16, y: ship.y - 34, vx: (i - (n - 1) / 2) * 45 }); }
+    for (const s of shots) { s.y -= 760 * dt; s.x += s.vx * dt; }
+    const hard = 1 + opt.level * 0.3 + wave * 0.03;
+    for (const f of foes) {
+      f.t += dt; if (f.dive) { f.x += f.vx * dt; f.y += f.vy * dt; if (f.x < 30 || f.x > W - 30) f.vx *= -1; if (f.y > H + 50) f.y = -50; }
+      else if (f.t > 0) { const sway = f.k === 9 ? Math.sin(f.t * 0.6) * W * 0.26 : Math.sin(f.t * 0.9) * 38, a = Math.min(1, dt * 2.6); f.x += (f.tx + sway - f.x) * a; f.y += (f.ty + (f.k === 9 ? 0 : Math.min(H * 0.3, f.t * 3.5)) - f.y) * a; f.cool -= dt * hard; if (f.cool <= 0 && f.y > 0) { if (f.k === 9) { f.cool = 1.5; for (let i = -2; i <= 2; i++) bolts.push({ x: f.x, y: f.y + 60, vx: i * 70, vy: 240 }); } else { f.cool = rnd(3, 8); const d = Math.atan2(ship.y - f.y, ship.x - f.x), v = 210 + wave * 5; bolts.push({ x: f.x, y: f.y + 20, vx: f.k === 2 ? Math.cos(d) * v : 0, vy: f.k === 2 ? Math.sin(d) * v : v }); } } }
+      for (const s of shots) if (!s.off && Math.abs(s.x - f.x) < f.r && Math.abs(s.y - f.y) < f.r) { s.off = true; f.hp--; f.lit = 0.08; if (f.hp <= 0) { f.off = true; pop(f.x, f.y, f.k === 9 ? '#ff8ab0' : SPEC[f.k].c, f.k === 9 ? 30 : 9); score += f.k === 9 ? 500 : SPEC[f.k].p; show(); tone(f.k === 9 ? 160 : 320, 60, f.k === 9 ? 0.7 : 0.15, 0.2, 'sawtooth'); if (f.k === 9 || Math.random() < 0.06) drops.push({ x: f.x, y: f.y, k: f.k === 9 || Math.random() < 0.2 ? 1 : 0 }); break; } }
+      if (f.lit) f.lit = Math.max(0, f.lit - dt); if (!f.off && Math.hypot(f.x - ship.x, f.y - ship.y) < f.r + 20) hit();
+    }
+    for (const b of bolts) { b.x += b.vx * dt; b.y += b.vy * dt; if (Math.hypot(b.x - ship.x, b.y - ship.y) < 24) { b.off = true; hit(); } }
+    for (const d of drops) { d.y += 150 * dt; if (Math.hypot(d.x - ship.x, d.y - ship.y) < 48) { d.off = true; good(); if (d.k) lives = Math.min(9, lives + 1); else ship.gun = Math.min(4, ship.gun + 1); show(); } }
+    for (const b of bits) { b.x += b.vx * dt; b.y += b.vy * dt; b.t -= dt; }
+    shots = shots.filter(s => !s.off && s.y > -20); foes = foes.filter(f => !f.off); bolts = bolts.filter(b => !b.off && b.y < H + 20 && b.x > -20 && b.x < W + 20); drops = drops.filter(d => !d.off && d.y < H + 30); bits = bits.filter(b => b.t > 0);
+    if (!foes.length) { if (!wait) { wait = 1.6; wave++; show(); saveGame(); if (wave > 1) tune([523, 659]); } else { wait -= dt; if (wait <= 0) newWave(); } }
+    if (lives <= 0) { bad(); const n = score; end('The patrol is over', 'You got to wave ' + wave + ' with ' + n + ' points. ' + best('l' + opt.level, n)); }
+  },
+  draw() {
+    c.save(); if (shake) c.translate(rnd(-6, 6) * shake * 2, rnd(-6, 6) * shake * 2);
+    c.fillStyle = '#9fe8ff'; shots.forEach(s => c.fillRect(s.x - 2.5, s.y - 11, 5, 22)); bolts.forEach(b => { dot(b.x, b.y, 9, '#ff5a7a'); dot(b.x, b.y, 4, '#fff'); });
+    foes.forEach(f => { if (f.k === 9) { rr(f.x - 78, f.y - 32, 156, 64, 30, f.lit ? '#fff' : '#8a3a78'); dot(f.x, f.y - 14, 44, f.lit ? '#fff' : '#c25a9a'); dot(f.x - 15, f.y - 18, 9, '#ffe08a'); dot(f.x + 15, f.y - 18, 9, '#ffe08a'); for (const q of [-52, 0, 52]) dot(f.x + q, f.y + 24, 9, '#ff5a7a'); rr(f.x - 70, f.y - 78, 140, 9, 4, '#3a3f66'); rr(f.x - 70, f.y - 78, Math.max(9, 140 * f.hp / f.max), 9, 4, '#ff8ab0'); return; }
+      const col = f.lit ? '#fff' : SPEC[f.k].c, r = f.r; if (f.k === 3) poly([[f.x, f.y + r * 1.3], [f.x + r, f.y - r], [f.x, f.y - r * 0.4], [f.x - r, f.y - r]], col); else { rr(f.x - r, f.y - r * 0.35, 2 * r, r * 0.8, r * 0.4, col); dot(f.x, f.y - r * 0.2, r * 0.62, col); poly([[f.x - r, f.y], [f.x - r * 0.7, f.y + r], [f.x - r * 0.4, f.y]], col); poly([[f.x + r, f.y], [f.x + r * 0.7, f.y + r], [f.x + r * 0.4, f.y]], col); } dot(f.x - r * 0.24, f.y - r * 0.2, r * 0.15, '#0d1022'); dot(f.x + r * 0.24, f.y - r * 0.2, r * 0.15, '#0d1022'); });
+    drops.forEach(d => { dot(d.x, d.y, 25, d.k ? '#ff6f8f' : '#ffd166'); text(d.k ? '+1' : '★', d.x, d.y + 1, 24, '#0d1022', 'center', 800); }); bits.forEach(b => { c.globalAlpha = Math.min(1, b.t * 2); c.fillStyle = b.c; c.fillRect(b.x - 4, b.y - 4, 8, 8); }); c.globalAlpha = 1;
+    if (!(hurt && Math.floor(hurt * 10) % 2)) { const { x, y } = ship; poly([[x - 8, y + 20], [x, y + 34 + Math.random() * 14], [x + 8, y + 20]], '#ffb13c'); poly([[x, y - 36], [x + 13, y - 2], [x + 34, y + 20], [x + 10, y + 22], [x - 10, y + 22], [x - 34, y + 20], [x - 13, y - 2]], '#7d8cff'); poly([[x, y - 36], [x + 9, y + 20], [x - 9, y + 20]], '#dfe4ff'); dot(x, y - 4, 6, '#3a47b8'); }
+    if (wait && !foes.length) text(wave % 5 ? 'Wave ' + wave : 'Look out: a large ship', W / 2, H * 0.4, 44, '#e9ecff', 'center', 800); c.restore();
+  },
+  down(x, y, id) { if (!grab) grab = { id, x, y }; },
+  move(x, y, id) { if (!grab || grab.id !== id) return; ship.x = clamp(ship.x + (x - grab.x) * 1.15, 34, W - 34); ship.y = clamp(ship.y + (y - grab.y) * 1.15, H * 0.35, H - 45); grab.x = x; grab.y = y; },
+  up(x, y, id) { if (grab && grab.id === id) grab = null; }
+};
+function pop(x, y, col, n) { for (let i = 0; i < n && bits.length < 90; i++) { const a = rnd(0, 6.28), v = rnd(60, 260); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: rnd(0.25, 0.7), c: col }); } }
+function hit() { if (hurt) return; lives--; hurt = 2.2; shake = 0.35; ship.gun = Math.max(1, ship.gun - 1); pop(ship.x, ship.y, '#7d8cff', 14); tone(180, 50, 0.5, 0.35, 'sawtooth'); show(); }
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Tank duel</title>
+<meta name="theme-color" content="#c9b48a">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #c9b48a; --ink: #2f2716; --main: #8a5a24; --focus: #f2a93b; --pause: #5f3f1a; --shade: #c9b48ac8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  canvas { position: absolute; left: 0; top: 0; touch-action: none; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; height: 64px; padding: 4px 12px; display: flex; align-items: center; gap: 24px; pointer-events: none; font-weight: 600; white-space: nowrap; }
+  #bar b { font-size: 24px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  #bar #pause { pointer-events: auto; margin-left: auto; flex: none; }
+  #setup { display: grid; gap: 10px; }
+  #setup .name { margin: 4px 0 -2px; }
+  #setup .row { grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); }
+  @media (max-width: 620px) { #bar { gap: 12px; font-size: 14px; } #bar b { font-size: 18px; margin-left: 4px; } }
+</style>
+</head>
+<body>
+<canvas id="back"></canvas>
+<canvas id="front"></canvas>
+<div id="bar"><button id="pause" aria-label="Pause"></button></div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup"></div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('tankduel.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('tankduel.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- Shared helpers: screen, drawing, touch, options, saved games ----
+let G = null;                 // the game: { title, intro, options, size, start, draw, step, down, move, up, save, back }
+let state = 'menu', W = 1200, H = 660, tall = false, view = { s: 1, ox: 0, oy: 0 }, quality = 1, ratio = 1;
+const BAR = 64, opt = {}, backCv = $('back'), frontCv = $('front');
+const bc = backCv.getContext('2d'), c = frontCv.getContext('2d');
+const rnd = (a, b) => a + Math.random() * (b - a), int = n => Math.floor(Math.random() * n), pick = a => a[int(a.length)];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const range = n => Array.from({ length: n }, (_, i) => i);
+
+function rr(x, y, w, h, r, color, g = c) { // a box with round corners
+  r = Math.min(r, w / 2, h / 2);
+  g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  if (color) { g.fillStyle = color; g.fill(); }
+}
+function dot(x, y, r, color, g = c) { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.fill(); }
+function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); }
+function line(pts, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
+function poly(pts, color, g = c) { g.fillStyle = color; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.fill(); }
+function text(t, x, y, size, color, align = 'center', weight = 700, g = c) { g.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, x, y); }
+function wrap(t, x, y, width, size, color, align = 'center', weight = 600, gap = 1.3) { // several lines, returns the next y
+  c.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif';
+  const out = []; let l = '';
+  for (const w of String(t).split(' ')) { if (l && c.measureText(l + ' ' + w).width > width) { out.push(l); l = w; } else l = l ? l + ' ' + w : w; }
+  out.push(l);
+  out.forEach((s, i) => text(s, x, y + i * size * gap, size, color, align, weight));
+  return y + out.length * size * gap;
+}
+
+// Buttons on the canvas. Each draw makes the list again.
+let zones = [];
+function button(x, y, w, h, label, fn, o = {}) {
+  rr(x, y, w, h, o.r === undefined ? 10 : o.r, o.on ? (o.onColor || 'rgb(255,255,255)') : (o.color || '#e3e6ea'));
+  if (label) text(label, x + w / 2, y + h / 2 + 1, o.size || Math.min(26, h * 0.42), o.on ? (o.onInk || '#1d2b33') : (o.ink || '#1d2b33'));
+  if (!o.off) zones.push({ x, y, w, h, fn });
+}
+
+// ---- Drawing on demand and in a loop ----
+let looping = false, wanted = false, last = 0, frames = 0, frameTime = 0, slow = 0, tweens = [];
+function redraw() { if (!wanted && !looping) { wanted = true; requestAnimationFrame(() => { wanted = false; if (!looping) paint(); }); } }
+function paint() {
+  c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, frontCv.width, frontCv.height);
+  c.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  zones = []; c.globalAlpha = 1;
+  if (G.ready) G.draw();
+}
+function paintBack() {
+  bc.setTransform(1, 0, 0, 1, 0, 0); bc.globalAlpha = 1;
+  bc.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim(); bc.fillRect(0, 0, backCv.width, backCv.height);
+  bc.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio);
+  if (G.back) G.back(bc);
+}
+// tween(time, each frame with 0 to 1, at the end)
+function tween(time, each, done) { tweens.push({ t: 0, time: calm ? 0.01 : time, each, done }); run(); }
+const busy = () => tweens.length > 0;
+function run() { if (!looping && state === 'play') { looping = true; last = performance.now(); requestAnimationFrame(frame); } }
+function frame(now) {
+  if (state !== 'play') { looping = false; paint(); return; }
+  const real = Math.max(0, (now - last) / 1000), dt = Math.min(real, 0.05); last = now;
+  if (tweens.length) {
+    const list = tweens; tweens = [];
+    for (const t of list) { t.t += dt; const k = Math.min(1, t.t / t.time); if (t.each) t.each(k); if (k < 1) tweens.push(t); else if (t.done) t.done(); }
+  }
+  if (G.step && state === 'play') G.step(dt);
+  paint();
+  if (G.step) { // if the device is slow, draw with fewer pixels
+    frames++; frameTime += real;
+    if (frameTime >= 1) { slow = frames / frameTime < 45 ? slow + 1 : 0; frames = frameTime = 0; if (slow >= 3 && quality > 0.5) { quality -= 0.2; slow = 0; resize(); } }
+  }
+  if (state === 'play' && (G.step || tweens.length)) requestAnimationFrame(frame); else looping = false;
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  tall = h > w;
+  [W, H] = G.size ? G.size(tall) : tall ? [760, 1100] : [1200, 660];
+  const s = Math.min((w - 12) / W, (h - BAR - 10) / H);
+  view = { s, ox: (w - W * s) / 2, oy: BAR + (h - BAR - 6 - H * s) / 2 };
+  ratio = Math.min(devicePixelRatio || 1, (G.step ? 1500 : 1920) / Math.max(w, h)) * quality;
+  for (const cv of [backCv, frontCv]) { cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio); cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
+  if (G.ready && G.layout) G.layout();
+  paintBack(); paint();
+}
+
+// ---- The bar at the top ----
+const hudItems = {};
+function hud(name, value) {
+  let e = hudItems[name];
+  if (!e) { const s = document.createElement('span'); s.textContent = name; e = document.createElement('b'); s.append(e); $('bar').insertBefore(s, $('pause')); hudItems[name] = e; e.box = s; }
+  e.box.hidden = value === null;
+  if (e.old !== value) { e.old = value; e.textContent = value; }
+}
+
+// ---- Touch ----
+const at = e => [(e.clientX - view.ox) / view.s, (e.clientY - view.oy) / view.s];
+let pressed = new Map();
+frontCv.addEventListener('pointerdown', e => {
+  if (state !== 'play') return;
+  const [x, y] = at(e);
+  const z = zones.slice().reverse().find(q => x >= q.x && x <= q.x + q.w && y >= q.y && y <= q.y + q.h);
+  if (z) { z.fn(x, y, e.pointerId); redraw(); return; }
+  pressed.set(e.pointerId, 1);
+  try { frontCv.setPointerCapture(e.pointerId); } catch (err) {}
+  if (G.down) { G.down(x, y, e.pointerId); redraw(); }
+});
+frontCv.addEventListener('pointermove', e => { if (state === 'play' && pressed.has(e.pointerId) && G.move) { G.move(...at(e), e.pointerId); redraw(); } });
+for (const type of ['pointerup', 'pointercancel']) frontCv.addEventListener(type, e => {
+  if (!pressed.delete(e.pointerId)) return;
+  if (state === 'play' && G.up) { G.up(...at(e), e.pointerId, type === 'pointercancel'); redraw(); }
+});
+
+// ---- Menu, pause, end, saved game ----
+function saveGame() { if (G.save && (state === 'play' || state === 'paused')) { const d = G.save(); store.set('game', d ? { opt: { ...opt }, d } : null); } }
+function options() {
+  const box = $('setup'); box.textContent = '';
+  for (const o of G.options || []) {
+    if (opt[o.id] === undefined) { const v = store.get('opt.' + o.id, o.def || 0); opt[o.id] = Number.isInteger(v) && v >= 0 && v < o.choices.length ? v : o.def || 0; }
+    const p = document.createElement('p'); p.className = 'name'; p.textContent = o.label;
+    const r = document.createElement('div'); r.className = 'row';
+    o.choices.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', opt[o.id] === i); b.onclick = () => { opt[o.id] = i; store.set('opt.' + o.id, i); options(); }; r.append(b); });
+    box.append(p, r);
+  }
+  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = G.fresh || 'New game'; b.onclick = () => begin(null); box.append(b);
+}
+function begin(saved) {
+  tweens = []; pressed.clear();
+  if (saved) Object.assign(opt, saved.opt);
+  G.ready = false; G.start(saved ? saved.d : null); G.ready = true;
+  fullScreen(); play(); resize(); saveGame();
+}
+function play() { state = 'play'; $('panel').hidden = true; frames = frameTime = slow = 0; keepAwake(); if (G.step || tweens.length) run(); else redraw(); if (G.wake) G.wake(); }
+function showMenu() {
+  if (state === 'paused') saveGame();
+  state = 'menu'; tweens = [];
+  const s = store.get('game', null); options();
+  panel(G.title, G.intro, s ? 'Continue' : '', s ? () => { try { begin(s); } catch (e) { store.set('game', null); showMenu(); } } : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  if (G.up) for (const id of pressed.keys()) G.up(-1e4, -1e4, id, true);
+  pressed.clear(); saveGame(); state = 'paused';
+  panel('Paused', G.save ? G.saved || 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
+}
+function end(title, message) {
+  if (state !== 'play') return;
+  state = 'over'; tweens = []; store.set('game', null); paint();
+  panel(title, message, 'Play again', () => begin(null), false);
+}
+// Keep the best result. Returns a sentence about it.
+function best(id, value, low) {
+  const old = store.get('best.' + id, null), better = old === null || (low ? value < old : value > old);
+  if (better) store.set('best.' + id, value);
+  return better ? 'This is your best result.' : 'Your best is ' + old + '.';
+}
+const good = () => tune([523, 784]), win = () => tune([392, 523, 659, 784]), bad = () => tone(200, 110, 0.25, 0.25, 'triangle'), tick = () => tone(420, 380, 0.05, 0.18, 'triangle');
+function boot() { options(); resize(); showMenu(); addEventListener('resize', resize); }
+
+// ---- The game ----
+// The arena is always 1100 by 540. On an upright tablet the arena turns, so the players sit at the 2 ends.
+const AW = 1100, AH = 540, COL = ['#2f6fb0', '#c4472f'], DARK = ['#1f4d7d', '#8c2f1e'], GOAL = 5, SPEED = 150;
+const MAPS = [[[330, 120, 60, 110], [330, 310, 60, 110], [710, 120, 60, 110], [710, 310, 60, 110], [520, 220, 60, 100]], [[250, 0, 50, 170], [250, 370, 50, 170], [800, 0, 50, 170], [800, 370, 50, 170], [470, 120, 160, 50], [470, 370, 160, 50]], [[300, 245, 170, 50], [630, 245, 170, 50], [525, 60, 50, 130], [525, 350, 50, 130], [200, 80, 60, 60], [840, 400, 60, 60], [200, 400, 60, 60], [840, 80, 60, 60]]];
+let tanks, shells, bits, score, map, sticks, wait, msg;
+const reset = () => { tanks = [{ x: 110, y: AH / 2, a: 0, cool: 0, hp: 3 }, { x: AW - 110, y: AH / 2, a: Math.PI, cool: 0, hp: 3 }]; shells = []; bits = []; wait = 1.2; };
+const blocked = (x, y, r) => x < r || y < r || x > AW - r || y > AH - r || MAPS[map].some(([a, b, w, h]) => x > a - r && x < a + w + r && y > b - r && y < b + h + r);
+const pad = p => tall ? { x: W / 2 + (p ? 150 : -150), y: p ? 112 : H - 112 } : { x: p ? W - 115 : 115, y: H - 118 }, fire = p => tall ? { x: W / 2 + (p ? -190 : 190), y: p ? 112 : H - 112 } : { x: p ? W - 320 : 320, y: H - 95 };
+const place = () => tall ? { s: 760 / AH * 0.72, ox: W / 2, oy: H / 2 } : { s: Math.min(1, 470 / AH), ox: W / 2, oy: 235 };
+G = {
+  title: 'Tank duel', intro: 'Slide a finger on your round pad to drive. Tap Fire to shoot. Shells bounce off a wall 1 time. A tank stops after 3 hits. The first player with 5 wins gets the match.',
+  size: t => t ? [760, 1130] : [1200, 670],
+  options: [{ id: 'players', label: 'Players', choices: ['1 player', '2 players'], def: 1 },{ id: 'level', label: 'Computer level', choices: ['Easy', 'Medium', 'Hard'] }, { id: 'map', label: 'Arena', choices: ['Desert', 'Fort', 'Maze'] }],
+  start(s) { map = opt.map; score = s ? s.score : [0, 0]; sticks = new Map(); msg = ''; reset(); },
+  save: () => ({ score }),
+  layout() { if (sticks) sticks.clear(); },
+  step(dt) {
+    bits.forEach(b => { b.x += b.vx * dt; b.y += b.vy * dt; b.t -= dt; }); bits = bits.filter(b => b.t > 0); if (wait > 0) { wait -= dt; if (wait <= 0 && msg) { msg = ''; if (Math.max(...score) >= GOAL) { const w = score[0] > score[1] ? 0 : 1; win(); end(opt.players ? 'Player ' + (w + 1) + ' wins' : w ? 'The computer wins' : 'You win', 'The score is ' + score[0] + ' to ' + score[1] + '.'); return; } reset(); saveGame(); } return; }
+    if (!opt.players) think(dt);
+    tanks.forEach((t, p) => { t.cool = Math.max(0, t.cool - dt); const s = p && !opt.players ? t.go : [...sticks.values()].find(q => q.p === p); if (s && Math.hypot(s.dx, s.dy) > 14) { const want = Math.atan2(s.dy, s.dx); let d = ((want - t.a + Math.PI * 3) % (Math.PI * 2)) - Math.PI; t.a += clamp(d, -5.5 * dt, 5.5 * dt); if (Math.abs(d) < 1.1) { const v = SPEED * Math.min(1, Math.hypot(s.dx, s.dy) / 60) * dt, o = tanks[1 - p], ok = (x, y) => !blocked(x, y, 25) && Math.hypot(x - o.x, y - o.y) > 52; const nx = t.x + Math.cos(want) * v, ny = t.y + Math.sin(want) * v; if (ok(nx, t.y)) t.x = nx; if (ok(t.x, ny)) t.y = ny; } } });
+    for (const s of shells) { for (let i = 0; i < 2; i++) { const nx = s.x + s.vx * dt / 2, ny = s.y + s.vy * dt / 2; if (blocked(nx, ny, 6)) { if (s.n-- <= 0) { s.off = true; break; } if (blocked(nx, s.y, 6)) s.vx *= -1; if (blocked(s.x, ny, 6)) s.vy *= -1; tone(500, 400, 0.04, 0.1, 'square'); } else { s.x = nx; s.y = ny; } s.t += dt / 2; tanks.forEach((t, p) => { if (!s.off && t.hp > 0 && Math.hypot(t.x - s.x, t.y - s.y) < 29 && (s.t > 0.15 || p !== s.p)) { s.off = true; t.hp--; puff(s.x, s.y, t.hp ? 8 : 26, COL[p]); tone(180, 50, t.hp ? 0.2 : 0.6, 0.35, 'sawtooth'); if (!t.hp) { score[1 - p]++; wait = 1.6; msg = opt.players ? 'Player ' + (2 - p) + ' gets a point' : p ? 'You get a point' : 'The computer gets a point'; } } }); } }
+    shells = shells.filter(s => !s.off);
+  },
+  draw() {
+    const v = place(); c.save(); c.translate(v.ox, v.oy); if (tall) c.rotate(-Math.PI / 2); const s = tall ? 1130 * 0.66 / AW : v.s; c.scale(s, s); c.translate(-AW / 2, -AH / 2);
+    rr(-8, -8, AW + 16, AH + 16, 14, '#6b5230'); rr(0, 0, AW, AH, 8, '#e3cf9f'); MAPS[map].forEach(([x, y, w, h]) => { rr(x, y + 6, w, h, 8, '#5f4a2c'); rr(x, y, w, h, 8, '#8d7046'); rr(x + 6, y + 6, w - 12, h - 18, 5, '#a88a5a'); });
+    tanks.forEach((t, p) => { if (t.hp <= 0) return; c.save(); c.translate(t.x, t.y); c.rotate(t.a); rr(-28, -26, 54, 12, 5, '#3a3122'); rr(-28, 14, 54, 12, 5, '#3a3122'); rr(-24, -18, 46, 36, 7, COL[p]); rr(4, -5, 36, 10, 4, DARK[p]); dot(-2, 0, 14, DARK[p]); if (p) dot(-2, 0, 5, '#fff'); c.restore(); for (let i = 0; i < t.hp; i++) dot(t.x + (tall ? (p ? 44 : -44) : (i - (t.hp - 1) / 2) * 15), t.y + (tall ? (i - (t.hp - 1) / 2) * 15 : -42), 5, COL[p]); });
+    shells.forEach(q => dot(q.x, q.y, 8, '#2f2716')); bits.forEach(b => { c.globalAlpha = Math.min(1, b.t * 2); dot(b.x, b.y, 7, b.c); }); c.globalAlpha = 1; c.restore();
+    for (const p of opt.players ? [0, 1] : [0]) { const a = pad(p), f = fire(p), st = [...sticks.values()].find(q => q.p === p), l = st ? Math.min(1, 62 / (Math.hypot(st.dx, st.dy) || 1)) : 0; let kx = st ? st.dx * l : 0, ky = st ? st.dy * l : 0; if (tall && st) [kx, ky] = [ky, -kx]; dot(a.x, a.y, 96, 'rgba(47,39,22,.22)'); dot(a.x + kx, a.y + ky, 42, COL[p]); dot(f.x, f.y, 66, tanks[p].cool ? '#a08d68' : COL[p]); c.save(); c.translate(f.x, f.y); if (tall && p) c.rotate(Math.PI); text('Fire', 0, 1, 28, '#fff'); c.restore(); }
+    if (tall) { text(score[0], 60, H - 190, 60, COL[0], 'center', 800); c.save(); c.translate(W - 60, 190); if (opt.players) c.rotate(Math.PI); text(score[1], 0, 0, 60, COL[1], 'center', 800); c.restore(); } else { text(score[0], W / 2 - 60, H - 80, 64, COL[0], 'center', 800); text(score[1], W / 2 + 60, H - 80, 64, COL[1], 'center', 800); }
+    if (msg) { c.save(); c.translate(W / 2, tall ? H / 2 : 235); rr(-250, -40, 500, 80, 14, 'rgba(47,39,22,.88)'); text(msg, 0, 1, 32, '#fff'); c.restore(); }
+  },
+  down(x, y, id) { for (const p of opt.players ? [0, 1] : [0]) { const f = fire(p), a = pad(p); if (Math.hypot(x - f.x, y - f.y) < 84) { shoot(p); return; } if (Math.hypot(x - a.x, y - a.y) < 135 && ![...sticks.values()].some(q => q.p === p)) { sticks.set(id, { p, dx: 0, dy: 0 }); this.move(x, y, id); return; } } },
+  move(x, y, id) { const q = sticks.get(id); if (!q) return; const a = pad(q.p), dx = x - a.x, dy = y - a.y; if (tall) { q.dx = -dy; q.dy = dx; } else { q.dx = dx; q.dy = dy; } },
+  up(x, y, id) { sticks.delete(id); }
+};
+function puff(x, y, n, col) { for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), v = rnd(40, 240); bits.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: rnd(0.2, 0.7), c: i % 3 ? col : '#f2b53a' }); } }
+function shoot(p) { const t = tanks[p]; if (t.cool || t.hp <= 0 || wait > 0) return; t.cool = 0.7; shells.push({ x: t.x + Math.cos(t.a) * 40, y: t.y + Math.sin(t.a) * 40, vx: Math.cos(t.a) * 430, vy: Math.sin(t.a) * 430, n: 1, p, t: 0 }); tone(150, 60, 0.15, 0.3, 'square'); }
+const sees = (a, b) => { const d = Math.hypot(b.x - a.x, b.y - a.y); for (let i = 20; i < d - 20; i += 14) if (blocked(a.x + (b.x - a.x) * i / d, a.y + (b.y - a.y) * i / d, 9)) return false; return true; };
+function think(dt) { // the computer finds a way around the walls, and turns to aim when it sees you
+  const t = tanks[1], o = tanks[0]; t.think = (t.think || 0) - dt; const see = sees(t, o);
+  if (see) { const err = [0.32, 0.14, 0.04][opt.level], d = Math.hypot(o.x - t.x, o.y - t.y), a = Math.atan2(o.y - t.y, o.x - t.x) + Math.sin(performance.now() / 700) * err, k = d > 330 ? 70 : 16; t.go = { dx: Math.cos(a) * k, dy: Math.sin(a) * k }; t.aim = (t.aim || 0) + dt; const off = Math.abs(((t.a - a + Math.PI * 3) % (Math.PI * 2)) - Math.PI); if (off < 0.12 && t.aim > [1.1, 0.55, 0.2][opt.level]) { shoot(1); if (t.cool > 0.6) t.aim = 0; } return; }
+  t.aim = 0; if (t.think > 0) return; t.think = 0.25; const C = 27.5, cw = 40, ch = 20, cell = q => Math.min(ch - 1, q.y / C | 0) * cw + Math.min(cw - 1, q.x / C | 0), from = cell(t), to = cell(o), was = new Int16Array(cw * ch).fill(-1), q = [to]; was[to] = to;
+  for (let i = 0; i < q.length && was[from] < 0; i++) { const k = q[i], x = k % cw; for (const e of [x ? k - 1 : -1, x < cw - 1 ? k + 1 : -1, k - cw, k + cw]) if (e >= 0 && e < cw * ch && was[e] < 0 && (e === from || !blocked((e % cw + 0.5) * C, ((e / cw | 0) + 0.5) * C, 26))) { was[e] = k; q.push(e); } }
+  if (was[from] < 0) { const a = rnd(0, 6.28); t.go = { dx: Math.cos(a) * 60, dy: Math.sin(a) * 60 }; return; } let k = from; for (let i = 0; i < 2; i++) k = was[k]; const a = Math.atan2(((k / cw | 0) + 0.5) * C - t.y, (k % cw + 0.5) * C - t.x), v = [40, 52, 62][opt.level]; t.go = { dx: Math.cos(a) * v, dy: Math.sin(a) * v };
+}
+boot();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

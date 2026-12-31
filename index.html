@@ -69,7 +69,7 @@
   const shelf = document.getElementById('shelf');
   // Buttons for each kind of game. The shelf remembers the last choice on this visit.
   const kinds = ['All', '2 or more players', ...new Set(GAMES.map(g => g.group))];
-  const inKind = (g, k) => k === 'All' || g.group === k || (k === kinds[1] && /[2-9] players/.test(g.detail));
+  const inKind = (g, k) => k === 'All' || g.group === k || (k === kinds[1] && /[2-9] (players|teams)|or more/.test(g.detail));
   function show(kind) {
     [...shelf.children].forEach((li, i) => { li.hidden = !inKind(GAMES[i], kind); });
     document.querySelectorAll('#groups button').forEach(b => b.setAttribute('aria-pressed', b.textContent === kind));

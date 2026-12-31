@@ -239,7 +239,7 @@ function options() {
     o.choices.forEach((t, i) => { const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-pressed', opt[o.id] === i); b.onclick = () => { opt[o.id] = i; store.set('opt.' + o.id, i); options(); }; r.append(b); });
     box.append(p, r);
   }
-  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = 'New game'; b.onclick = () => begin(null); box.append(b);
+  const b = document.createElement('button'); b.className = 'main'; b.id = 'fresh'; b.textContent = G.fresh || 'New game'; b.onclick = () => begin(null); box.append(b);
 }
 function begin(saved) {
   tweens = []; pressed.clear();
@@ -258,7 +258,7 @@ function pause() {
   if (state !== 'play') return;
   if (G.up) for (const id of pressed.keys()) G.up(-1e4, -1e4, id, true);
   pressed.clear(); saveGame(); state = 'paused';
-  panel('Paused', G.save ? 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
+  panel('Paused', G.save ? G.saved || 'The game is saved.' : 'Take a break.', 'Keep playing', play, false);
 }
 function end(title, message) {
   if (state !== 'play') return;
