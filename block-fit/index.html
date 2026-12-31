@@ -128,13 +128,14 @@ const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = int(i 
 const range = n => Array.from({ length: n }, (_, i) => i);
 
 function rr(x, y, w, h, r, color, g = c) { // a box with round corners
-  r = Math.min(r, w / 2, h / 2);
+  if (!(w > 0 && h > 0)) return g.beginPath();
+  r = Math.max(0, Math.min(r, w / 2, h / 2));
   g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
   g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
   if (color) { g.fillStyle = color; g.fill(); }
 }
 function dot(x, y, r, color, g = c) { g.fillStyle = color; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.fill(); }
-function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.stroke(); }
+function ring(x, y, r, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.beginPath(); g.arc(x, y, Math.max(0, r), 0, 6.2832); g.stroke(); }
 function line(pts, color, w, g = c) { g.strokeStyle = color; g.lineWidth = w; g.lineCap = g.lineJoin = 'round'; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.stroke(); }
 function poly(pts, color, g = c) { g.fillStyle = color; g.beginPath(); pts.forEach((p, i) => i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])); g.fill(); }
 function text(t, x, y, size, color, align = 'center', weight = 700, g = c) { g.font = weight + ' ' + size + 'px system-ui, Roboto, sans-serif'; g.textAlign = align; g.textBaseline = 'middle'; g.fillStyle = color; g.fillText(t, x, y); }
@@ -182,7 +183,7 @@ function frame(now) {
     for (const t of list) { t.t += dt; const k = Math.min(1, t.t / t.time); if (t.each) t.each(k); if (k < 1) tweens.push(t); else if (t.done) t.done(); }
   }
   if (G.step && state === 'play') G.step(dt);
-  paint();
+  try { paint(); } catch (e) { console.error(e); } // one bad picture must not stop the game
   if (G.step) { // if the device is slow, draw with fewer pixels
     frames++; frameTime += real;
     if (frameTime >= 1) { slow = frames / frameTime < 45 ? slow + 1 : 0; frames = frameTime = 0; if (slow >= 3 && quality > 0.5) { quality -= 0.2; slow = 0; resize(); } }
@@ -275,23 +276,23 @@ const good = () => tune([523, 784]), win = () => tune([392, 523, 659, 784]), bad
 function boot() { options(); resize(); showMenu(); addEventListener('resize', resize); }
 
 // ---- The game ----
-const N = 9, SH = ['1', '11', '1|1', '111', '1|1|1', '11|11', '10|11', '01|11', '11|10', '11|01', '1111', '1|1|1|1', '100|111', '111|100', '001|111', '111|001', '110|011', '011|110', '111|010', '010|111', '111|111|111', '111|100|100', '111|001|001', '11111', '1|1|1|1|1', '010|111|010'].map(s => { const p = []; s.split('|').forEach((r, y) => r.split('').forEach((v, x) => v === '1' && p.push([x, y]))); return p; });
+const N = 8, SH = ['1', '11', '1|1', '111', '1|1|1', '11|11', '10|11', '01|11', '11|10', '11|01', '1111', '1|1|1|1', '100|111', '111|100', '001|111', '111|001', '110|011', '011|110', '111|010', '010|111', '111|111|111', '111|100|100', '111|001|001', '11111', '1|1|1|1|1', '010|111|010'].map(s => { const p = []; s.split('|').forEach((r, y) => r.split('').forEach((v, x) => v === '1' && p.push([x, y]))); return p; });
 const COL = ['#1b98a6', '#e4703a', '#7a5cc0', '#d8a01e', '#3f9e5f', '#cf4b6c'];
 let grid, tray, score, combo, hold, clear;
 const can = (p, x, y) => p.every(q => q[0] + x >= 0 && q[0] + x < N && q[1] + y >= 0 && q[1] + y < N && !grid[(q[1] + y) * N + q[0] + x]);
 const fits = t => range(N * N).some(i => can(SH[t.k], i % N, i / N | 0));
 const deal = () => { let t, n = 0; do { t = range(3).map(() => ({ k: int(SH.length), c: 1 + int(6) })); } while (!t.some(fits) && n++ < 60); return t; };
-const box = () => tall ? { x: 20, y: 10, s: 80 } : { x: 30, y: 10, s: 71 };
+const box = () => tall ? { x: 20, y: 10, s: 90 } : { x: 30, y: 10, s: 80 };
 const slot = i => tall ? [130 + i * 250, 915] : [860 + (i === 2 ? 125 : i * 250), i === 2 ? 500 : 180];
 G = {
-  title: 'Block fit', intro: 'Drag the shapes onto the board. Fill a row, a column or a 3 by 3 square to clear it. The game ends when no shape fits.',
-  start(s) { grid = s ? s.grid : Array(81).fill(0); score = s ? s.score : 0; combo = s ? s.combo : 0; tray = s ? s.tray : deal(); hold = clear = null; hud('Score', score); hud('Best', store.get('best.s', 0)); },
+  title: 'Block fit', intro: 'Drag the shapes onto the board. Fill a full row or a full column to clear it. The game ends when no shape fits.',
+  start(s) { if (s && s.grid.length !== N * N) s = null; grid = s ? s.grid : Array(N * N).fill(0); score = s ? s.score : 0; combo = s ? s.combo : 0; tray = s ? s.tray : deal(); hold = clear = null; hud('Score', score); hud('Best', store.get('best.s8', 0)); },
   save: () => ({ grid, score, tray, combo }),
-  back(g) { const b = box(); rr(b.x - 6, b.y - 6, b.s * 9 + 12, b.s * 9 + 12, 10, '#20323b', g); for (let i = 0; i < 81; i++) { const x = i % 9, y = i / 9 | 0; g.fillStyle = ((x / 3 | 0) + (y / 3 | 0)) % 2 ? '#d3dee2' : '#f8fbfc'; g.fillRect(b.x + x * b.s + 1, b.y + y * b.s + 1, b.s - 2, b.s - 2); } },
+  back(g) { const b = box(); rr(b.x - 6, b.y - 6, b.s * N + 12, b.s * N + 12, 10, '#20323b', g); for (let i = 0; i < N * N; i++) { const x = i % N, y = i / N | 0; g.fillStyle = '#e6edf0'; g.fillRect(b.x + x * b.s + 1, b.y + y * b.s + 1, b.s - 2, b.s - 2); } },
   draw() {
     const b = box(), cell = (x, y, s, k, a) => { c.globalAlpha = a || 1; rr(x + 2, y + 2, s - 4, s - 4, s * 0.12, COL[k - 1]); c.fillStyle = '#ffffff40'; c.fillRect(x + s * 0.14, y + s * 0.12, s * 0.72, s * 0.12); c.globalAlpha = 1; };
-    grid.forEach((v, i) => v && cell(b.x + i % 9 * b.s, b.y + (i / 9 | 0) * b.s, b.s, v));
-    if (clear) clear.cells.forEach(q => { const k = 1 - clear.k, s = b.s * k; cell(b.x + q[0] % 9 * b.s + (b.s - s) / 2, b.y + (q[0] / 9 | 0) * b.s + (b.s - s) / 2, s, q[1], k); });
+    grid.forEach((v, i) => v && cell(b.x + i % N * b.s, b.y + (i / N | 0) * b.s, b.s, v));
+    if (clear) clear.cells.forEach(q => { const k = 1 - clear.k, s = b.s * k; cell(b.x + q[0] % N * b.s + (b.s - s) / 2, b.y + (q[0] / N | 0) * b.s + (b.s - s) / 2, s, q[1], k); });
     tray.forEach((t, i) => { if (!t || (hold && hold.i === i)) return; const p = SH[t.k], w = Math.max(...p.map(q => q[0])) + 1, h = Math.max(...p.map(q => q[1])) + 1, s = Math.min(46, 215 / Math.max(w, h)), [x, y] = slot(i), a = fits(t) ? 1 : 0.35; p.forEach(q => cell(x + (q[0] - w / 2) * s, y + (q[1] - h / 2) * s, s, t.c, a)); });
     if (hold) { const t = tray[hold.i], p = SH[t.k], [gx, gy] = spot(); if (can(p, gx, gy)) p.forEach(q => cell(b.x + (gx + q[0]) * b.s, b.y + (gy + q[1]) * b.s, b.s, t.c, 0.35)); p.forEach(q => cell(hold.x + q[0] * b.s, hold.y + q[1] * b.s, b.s, t.c, 0.9)); }
   },
@@ -301,8 +302,8 @@ G = {
     if (!hold || hold.id !== id) return; if (!off) G.move(x, y, id);
     const i = hold.i, t = tray[i], p = SH[t.k], [gx, gy] = spot(); hold = null;
     if (off || !can(p, gx, gy)) return;
-    p.forEach(q => { grid[(gy + q[1]) * 9 + gx + q[0]] = t.c; }); tray[i] = null; score += p.length; tone(260, 180, 0.08, 0.3, 'triangle');
-    const sets = []; for (let k = 0; k < 9; k++) sets.push(range(9).map(j => k * 9 + j), range(9).map(j => j * 9 + k), range(9).map(j => ((k / 3 | 0) * 3 + (j / 3 | 0)) * 9 + k % 3 * 3 + j % 3));
+    p.forEach(q => { grid[(gy + q[1]) * N + gx + q[0]] = t.c; }); tray[i] = null; score += p.length; tone(260, 180, 0.08, 0.3, 'triangle');
+    const sets = []; for (let k = 0; k < N; k++) sets.push(range(N).map(j => k * N + j), range(N).map(j => j * N + k));
     const full = sets.filter(s => s.every(j => grid[j]));
     if (full.length) { combo++; score += full.length * 18 * Math.min(combo, 5) + (full.length - 1) * 20; const cells = [...new Set(full.flat())].map(j => [j, grid[j]]); cells.forEach(q => { grid[q[0]] = 0; }); clear = { cells, k: 0 }; good(); tween(0.3, k => { clear.k = k; }, () => { clear = null; check(); }); } else combo = 0;
     if (tray.every(t => !t)) tray = deal();
@@ -310,7 +311,7 @@ G = {
   }
 };
 function spot() { const b = box(); return [Math.round((hold.x - b.x) / b.s), Math.round((hold.y - b.y) / b.s)]; }
-function check() { if (!tray.some(t => t && fits(t))) { bad(); tween(0.9, null, () => end('No shape fits', 'You scored ' + score + ' points. ' + best('s', score))); } }
+function check() { if (!tray.some(t => t && fits(t))) { bad(); tween(0.9, null, () => end('No shape fits', 'You scored ' + score + ' points. ' + best('s8', score))); } }
 boot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
 </script>
