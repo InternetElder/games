@@ -5,5 +5,6 @@ self.GAMES = [
   { folder: 'four-in-a-row', name: 'Four in a row', detail: '1 or 2 players' },
   { folder: 'brick-breaker', name: 'Brick breaker', detail: '1 player' },
   { folder: 'memory-pairs', name: 'Memory pairs', detail: '1 to 4 players' },
-  { folder: 'octopus-vs-giraffe', name: 'Octopus Vs Giraffe', detail: '1 player, 3D' }
+  { folder: 'octopus-vs-giraffe', name: 'Octopus Vs Giraffe', detail: '1 player, 3D' },
+  { folder: 'gravity-golf', name: 'Gravity Golf', detail: '1 player, course editor' }
 ];

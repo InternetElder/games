@@ -23,6 +23,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Brick breaker | `brick-breaker/` | 1 |
 | Memory pairs | `memory-pairs/` | 1 to 4 |
 | Octopus Vs Giraffe | `octopus-vs-giraffe/` | 1 |
+| Gravity Golf | `gravity-golf/` | 1 |
 
 Octopus Vs Giraffe uses 3D graphics. It can be slow on the tablet.
 
