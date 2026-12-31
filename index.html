@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Game shelf</title>
+<meta name="theme-color" content="#24483f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: #24483f; color: #fbf3df;
+    font-family: system-ui, Roboto, sans-serif; -webkit-tap-highlight-color: transparent;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+    padding: 32px 40px 8px;
+  }
+  h1 { margin: 0; font-size: 40px; font-weight: 800; letter-spacing: -0.02em; }
+  button {
+    min-height: 52px; padding: 0 24px; border: 0; border-radius: 10px;
+    background: #f2b33d; color: #2b2110; font: 700 18px system-ui, Roboto, sans-serif;
+  }
+  [hidden] { display: none !important; }
+  /* The plank runs past the last box to the edge of the screen. */
+  #shelf {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+    list-style: none; margin: 0; padding: 0 0 40px; overflow-x: clip;
+  }
+  #shelf li {
+    position: relative; display: flex; align-items: flex-end; justify-content: center;
+    padding: 40px 24px 18px; margin-bottom: 16px;
+  }
+  #shelf li::after {
+    content: ""; position: absolute; left: 0; bottom: 0; width: 100vw; height: 18px;
+    background: #b9773a; box-shadow: 0 8px 0 #1b372f;
+  }
+  #shelf a {
+    display: block; width: 100%; max-width: 320px; color: #1d2b33; text-decoration: none;
+    background: #fbf3df; border-radius: 8px 8px 0 0; overflow: hidden;
+    transition: transform .12s;
+  }
+  #shelf a:active { transform: translateY(-8px); }
+  #shelf img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
+  .label { display: block; padding: 14px 18px 18px; }
+  .label b { display: block; font-size: 24px; line-height: 1.2; }
+  .label span { font-size: 17px; }
+  a:focus-visible, button:focus-visible { outline: 4px solid #f2b33d; outline-offset: 3px; }
+  @media (max-width: 520px) { header { padding: 24px 24px 0; } h1 { font-size: 32px; } }
+  @media (prefers-reduced-motion: reduce) { #shelf a { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Game shelf</h1>
+  <button id="install" hidden>Install on this device</button>
+</header>
+<main><ul id="shelf"></ul></main>
+<script src="games.js"></script>
+<script>
+  const shelf = document.getElementById('shelf');
+  for (const g of GAMES) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = g.folder + '/';
+    const img = document.createElement('img');
+    img.src = g.folder + '/cover.svg';
+    img.alt = '';
+    const label = document.createElement('span');
+    label.className = 'label';
+    const name = document.createElement('b');
+    name.textContent = g.name;
+    const detail = document.createElement('span');
+    detail.textContent = g.detail;
+    label.append(name, detail);
+    a.append(img, label);
+    li.append(a);
+    shelf.append(li);
+  }
+
+  const install = document.getElementById('install');
+  let prompt = null;
+  addEventListener('beforeinstallprompt', e => { e.preventDefault(); prompt = e; install.hidden = false; });
+  addEventListener('appinstalled', () => { install.hidden = true; });
+  install.addEventListener('click', async () => {
+    if (!prompt) return;
+    prompt.prompt();
+    await prompt.userChoice;
+    prompt = null;
+    install.hidden = true;
+  });
+
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+    if (navigator.serviceWorker.controller) navigator.serviceWorker.controller.postMessage('refresh');
+  }
+</script>
+</body>
+</html>
