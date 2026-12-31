@@ -22,6 +22,9 @@
     min-height: 52px; padding: 0 24px; border: 0; border-radius: 10px;
     background: #f2b33d; color: #2b2110; font: 700 18px system-ui, Roboto, sans-serif;
   }
+  #tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  #note { font-size: 17px; }
+  #update { background: #3d6a5e; color: #fbf3df; }
   [hidden] { display: none !important; }
   /* The plank runs past the last box to the edge of the screen. */
   #shelf {
@@ -54,7 +57,7 @@
 <body>
 <header>
   <h1>Game shelf</h1>
-  <button id="install" hidden>Install on this device</button>
+  <div id="tools"><span id="note" role="status"></span><button id="update">Get updates</button><button id="install" hidden>Install on this device</button></div>
 </header>
 <main><ul id="shelf"></ul></main>
 <script src="games.js"></script>
@@ -90,6 +93,35 @@
     prompt = null;
     install.hidden = true;
   });
+
+  // Get updates: download every game again and save it for offline play.
+  const update = document.getElementById('update'), note = document.getElementById('note');
+  update.hidden = !('serviceWorker' in navigator);
+  update.addEventListener('click', async () => {
+    update.disabled = true;
+    note.textContent = 'Downloading the games…';
+    let ok = false;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.update();
+      ok = await new Promise(done => {
+        const line = new MessageChannel();
+        line.port1.onmessage = e => done(e.data);
+        setTimeout(done, 60000, false);
+        (reg.installing || reg.waiting || reg.active).postMessage('update', [line.port2]);
+      });
+    } catch (e) {}
+    if (ok) {
+      try { sessionStorage.setItem('updated', '1'); } catch (e) {}
+      location.reload();
+    } else {
+      note.textContent = 'The update did not finish. Check the Wi-Fi and try again.';
+      update.disabled = false;
+    }
+  });
+  try {
+    if (sessionStorage.getItem('updated')) { note.textContent = 'All games are up to date.'; sessionStorage.removeItem('updated'); }
+  } catch (e) {}
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});

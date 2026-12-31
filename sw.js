@@ -1,7 +1,8 @@
 // Offline support. Uses the network first, so new versions show up when online,
-// and falls back to the saved copy when offline or when the network is slow.
+// and falls back to the saved copy when offline or when the network is very slow.
 importScripts('games.js');
 const CACHE = 'game-shelf-v1';
+const WAIT = 10000; // time in ms to wait for a new version before the saved copy opens
 const FILES = ['./', 'games.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png']
   .concat(...self.GAMES.map(g => [g.folder + '/', g.folder + '/cover.svg']));
 
@@ -30,22 +31,25 @@ self.addEventListener('activate', e => e.waitUntil((async () => {
 
 self.addEventListener('message', e => {
   if (e.data === 'refresh') e.waitUntil(saveAll(false));
+  // The update button asks for an answer: true when every file is saved again.
+  if (e.data === 'update') e.waitUntil(saveAll(true).then(() => true, () => false).then(ok => e.ports[0].postMessage(ok)));
 });
 
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || !url.href.startsWith(self.registration.scope)) return;
   const key = url.origin + url.pathname.replace(/index\.html$/, '');
+  const opened = caches.open(CACHE);
+  const network = fetch(url.href, { cache: 'no-cache' });
+  // Finish the save even if the page already shows the saved copy.
+  e.waitUntil(network.then(async res => {
+    if (res.ok) { const copy = res.clone(); await (await opened).put(key, copy); }
+  }).catch(() => {}));
   e.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const saved = await cache.match(key);
-    const network = fetch(url.href, { cache: 'no-cache' }).then(res => {
-      if (res.ok) cache.put(key, res.clone());
-      return res;
-    });
+    const saved = await (await opened).match(key);
     if (!saved) return network;
     network.catch(() => {});
-    const slow = new Promise(done => setTimeout(done, 2500, saved.clone()));
+    const slow = new Promise(done => setTimeout(done, WAIT, saved.clone()));
     try {
       const res = await Promise.race([network, slow]);
       return res.ok ? res : saved;

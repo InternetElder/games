@@ -25,7 +25,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Octopus Vs Giraffe | `octopus-vs-giraffe/` | 1 |
 | Gravity Golf | `gravity-golf/` | 1 |
 
-Octopus Vs Giraffe uses 3D graphics. On a touchscreen, it starts with fast graphics. To change this, tap **How to play**, then tap **Graphics: fast**.
+Octopus Vs Giraffe uses 3D graphics. On a touchscreen, it starts with fast graphics. To change this, tap **Graphics: fast** on the first screen.
 
 ## Add a game
 
@@ -35,7 +35,7 @@ Octopus Vs Giraffe uses 3D graphics. On a touchscreen, it starts with fast graph
 4. Add one entry for the game in `games.js`.
 5. Add the game to the table in this file.
 
-The shelf gets new games and new versions when the tablet is online.
+The shelf gets new games and new versions when the tablet is online. To get them immediately, tap **Get updates** on the shelf.
 
 ## Rules
 

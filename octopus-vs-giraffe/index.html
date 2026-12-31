@@ -101,7 +101,7 @@ h1 .vs{font-size:.5em;color:var(--gold);margin:.1em 0 .12em .5em}
 <div id="title">
  <h1><span>Octopus</span><span class="vs">versus</span><span>Giraffe</span></h1>
  <div class="card"><p>Giraffes are wrecking the seaside. You have a slingshot and some very willing octopuses.</p></div>
- <div class="row"><button class="go" id="play">Roam the beach</button><button class="go two" id="playL">Man the lookout</button><button id="how">How to play</button><button id="tSnd">Sound is on</button><a class="link" href="../">Game shelf</a></div>
+ <div class="row"><button class="go" id="play">Roam the beach</button><button class="go two" id="playL">Man the lookout</button><button id="how">How to play</button><button id="tSnd">Sound is on</button><button id="tGfx"></button><a class="link" href="../">Game shelf</a></div>
 </div>
 <div class="panel" id="panel" hidden><div class="card" role="dialog" aria-modal="true" aria-labelledby="ph"><h2 id="ph"></h2><p id="pt"></p><dl id="stats"></dl><dl class="keys" id="pk"></dl><div class="row"><button class="go" id="pGo"></button><button id="pSnd"></button><button id="pGfx" hidden></button><button id="pSpd"></button><button id="pNew">Start again</button><button id="pMode">Change game</button><a class="link" href="../">Game shelf</a></div></div></div>
 <script>
@@ -457,7 +457,7 @@ function render(){
  const treats=(u)=>{for(const q of[...world.treats,...world.props]){if(q.gone||!vis(q.x,q.z,4))continue;gl.uniformMatrix4fv(u.uM,false,q.m);drawV(mTreat[q.kind])}
   for(const s of structs){if(!vis(s.x,s.z,10))continue;gl.uniformMatrix4fv(u.uM,false,s.m||I4());drawV(s.gone&&s.fall>=1?mTreat.rubble:s.v)}
   if(!all)for(const g of world.giraffes){if(!g.headM||!girs.includes(g))continue;if(g.lead){gl.uniformMatrix4fv(u.uM,false,mul(g.headM,chain(T(0,.5,-.02),RX(-.12),S(1.5))));drawV(mTreat.crown)}if(g.rock){gl.uniformMatrix4fv(u.uM,false,mul(g.headM,T(0,-.08,1.02)));drawV(mTreat.rock)}}};
- const octs=(k,VP,list)=>{const u=use(k,VP);for(const o of list){if(o.st=='wrap'&&o.on)o.m=mul(o.on.root,o.lm);gl.uniformMatrix4fv(u.uM,false,o.m);gl.uniform4fv(u.uW,o.w);gl.uniform1f(u.uO,o.a);gl.uniform1f(u.uR,o.wr||.5);const h=o.hl||[0,0,0],r=o.hr||[0,0,0];gl.uniform3fv(u.uHL,h);gl.uniform3fv(u.uHR,r);if(u.uC){gl.uniform3fv(u.uC,KINDS[o.k].c);gl.uniform1f(u.uLid,o.lid??.45);gl.uniform1f(u.uPup,o.pup??.2);gl.uniform1f(u.uGlow,(o.k==4?.35+.25*sin(t*22):0)+(o.glow||0))}drawV(mOct)}};
+ const octs=(k,VP,list)=>{const u=use(k,VP);for(const o of list){if(o.st=='wrap'&&o.on&&o.lm&&o.on.root)o.m=mul(o.on.root,o.lm);gl.uniformMatrix4fv(u.uM,false,o.m);gl.uniform4fv(u.uW,o.w);gl.uniform1f(u.uO,o.a);gl.uniform1f(u.uR,o.wr||.5);const h=o.hl||[0,0,0],r=o.hr||[0,0,0];gl.uniform3fv(u.uHL,h);gl.uniform3fv(u.uHR,r);if(u.uC){gl.uniform3fv(u.uC,KINDS[o.k].c);gl.uniform1f(u.uLid,o.lid??.45);gl.uniform1f(u.uPup,o.pup??.2);gl.uniform1f(u.uGlow,(o.k==4?.35+.25*sin(t*22):0)+(o.glow||0))}drawV(mOct)}};
  // shadows
  gl.activeTexture(gl.TEXTURE0);let u,key=0;
  // fast graphics: draw the town shadow again only when something falls down
@@ -466,6 +466,7 @@ function render(){
  u=use('dw',L);drawV(mTown);treats(u);all=false;if(!LITE){gl.uniformMatrix4fv(u.uM,false,I4());u=use('dg',L);for(const g of girs){gl.uniform4fv(u.uB,poseGiraffe(g,t));drawV(mGir)}octs('do_',L,world.octs)}}
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.bindTexture(gl.TEXTURE_2D,shTex);gl.viewport(0,0,cv.width,cv.height);gl.clear(gl.DEPTH_BUFFER_BIT|gl.COLOR_BUFFER_BIT);
  // scene
+ for(const g of world.giraffes)if(!girs.includes(g))poseGiraffe(g,t);
  u=use('gir',V);for(const g of girs){gl.uniform4fv(u.uB,poseGiraffe(g,t));gl.uniform3fv(u.uFur,g.fur);gl.uniform3fv(u.uPatch,g.patch);gl.uniform1f(u.uBoot,g.boots?1:0);gl.uniform4f(u.uF,g.sit>.3||g.dizzy?1:0,g.ink,g.anger,g.zap>0?.6*random():0);drawV(mGir)}
  octs('oct',V,world.octs);u=use('world',V);gl.uniform1f(u.uFlash,0);if(LITE){gl.bindVertexArray(mTown.v);for(const q of mTown.parts)if(vis(q.x,q.z,q.r))gl.drawArrays(gl.TRIANGLES,q.o,q.n)}else drawV(mTown);treats(u);use('ground',V);gl.bindVertexArray(null);gl.drawArrays(gl.TRIANGLES,0,3);
  u=use('sky',V);gl.uniformMatrix4fv(u.uI,false,mul(inv,invPersp(fov,as,.08,700)));gl.depthFunc(gl.LEQUAL);gl.drawArrays(gl.TRIANGLES,0,3);gl.depthFunc(gl.LESS);
@@ -728,7 +729,7 @@ const rc=$('radar').getContext('2d');function radar(){const R=116,c=rc,sc=R/(loo
 
 let goFn=null;const KEYS=()=>look?(isTouch()?[['Left thumb','Shuffle along the wall'],['Drag right','Look around'],['Red button','Hold to stretch and zoom, slide to aim, let go to fire'],['Duck','Hold to hide behind the wall']]:[['Hold mouse','Stretch and zoom in, then let go to fire'],['Right mouse','Look through the spyglass'],['Space','Hold to duck behind the wall'],['W A S D','Shuffle along the wall'],['1 to 6','Choose an octopus, or use the wheel']]):isTouch()?[['Left thumb','Move, push further to run'],['Drag right','Look around'],['Red button','Hold to stretch, slide to aim, let go to fire'],['Tap a face','Choose an octopus']]:[['Hold mouse','Stretch, then let go to fire'],['Mouse','Look and aim'],['W A S D','Move, with Shift to run'],['Space','Hop'],['1 to 5','Choose an octopus, or use the wheel'],['Right click','Change your mind']];
 const fillKeys=el=>{el.innerHTML='';for(const[a,b]of KEYS()){const t=document.createElement('dt'),d=document.createElement('dd');t.textContent=a;d.textContent=b;el.append(t,d)}};
-function panel(h,p,go,fn,st){$('ph').textContent=h;$('pt').textContent=p;$('pGo').textContent=go;goFn=fn;$('stats').innerHTML='';$('stats').hidden=!st;$('pk').hidden=!!st;if(st)for(const[a,b]of st){const t=document.createElement('dt'),d=document.createElement('dd');t.textContent=a;d.textContent=b;$('stats').append(t,d)}else fillKeys($('pk'));$('pNew').hidden=mode!='pause';$('pMode').hidden=mode=='title';$('pGfx').hidden=mode!='title';$('pGfx').textContent=LITE?'Graphics: fast':'Graphics: full';$('pSnd').textContent=mute?'Sound is off':'Sound is on';$('panel').hidden=false;$('pGo').focus({preventScroll:true})}
+function panel(h,p,go,fn,st){$('ph').textContent=h;$('pt').textContent=p;$('pGo').textContent=go;goFn=fn;$('stats').innerHTML='';$('stats').hidden=!st;$('pk').hidden=!!st;if(st)for(const[a,b]of st){const t=document.createElement('dt'),d=document.createElement('dd');t.textContent=a;d.textContent=b;$('stats').append(t,d)}else fillKeys($('pk'));$('pNew').hidden=mode!='pause';$('pMode').hidden=mode=='title';$('pGfx').hidden=mode!='title'&&mode!='pause';$('pGfx').textContent=LITE?'Graphics: fast':'Graphics: full';$('pSnd').textContent=mute?'Sound is off':'Sound is on';$('panel').hidden=false;$('pGo').focus({preventScroll:true})}
 const isTouch=()=>document.body.classList.contains('touch');
 function pause(){if(mode!='play')return;mode='pause';pull=0;input.pull=false;keys.clear();document.exitPointerLock?.();panel('Paused','The giraffes have agreed to wait.','Carry on',()=>{mode='play';input.zoom=input.duck=false;$('panel').hidden=true;lock()})}
 const newGameClick=()=>{$('scope').style.opacity=0;$('title').hidden=true;$('panel').hidden=true;$('hud').hidden=false;newGame();if(resume){score=resume.score;startWave(resume.wave);resume=null}lock()};
@@ -746,6 +747,7 @@ $('pGo').onclick=()=>{wakeAudio();goFn?.()};$('pNew').onclick=newGameClick;$('tS
 /* mouse and keys */
 addEventListener('keydown',e=>{if(mode=='pause'&&e.code=='Escape'&&!e.repeat){e.preventDefault();return goFn?.()}if(mode!='play')return;if(e.code=='Escape'||e.code=='KeyP')return pause();const n=+e.key;if(n>=1&&n<=(look?6:5))choosek(n-1);if(e.code=='KeyF'&&!e.repeat)input.pull=true;if(/^(Arrow|Space|Key[WASDC]|Shift)/.test(e.code)){keys.add(e.code);if(!e.ctrlKey&&!e.metaKey)e.preventDefault()}});
 addEventListener('keyup',e=>{keys.delete(e.code);if(e.code=='KeyF')input.pull=false});addEventListener('blur',()=>{keys.clear();pause()});document.addEventListener('visibilitychange',()=>document.hidden&&pause());
+$('tGfx').textContent=LITE?'Graphics: fast':'Graphics: full';$('tGfx').onclick=()=>$('pGfx').click();
 let spd=false,spN=0,spT=0;try{spd=localStorage.getItem('ovgSpeed')=='1'}catch{}
 const spLab=()=>{$('pSpd').textContent=spd?'Hide speed':'Show speed';$('spd').hidden=!spd};spLab();$('pSpd').onclick=()=>{spd=!spd;try{localStorage.setItem('ovgSpeed',spd?'1':'0')}catch{}spLab()};
 $('pGfx').onclick=()=>{try{localStorage.setItem('ovgGfx',LITE?'full':'fast');location.reload()}catch{}};
