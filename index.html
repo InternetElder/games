@@ -28,15 +28,15 @@
   [hidden] { display: none !important; }
   /* The plank runs past the last box to the edge of the screen. */
   #shelf {
-    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(min(210px, 46%), 1fr));
     list-style: none; margin: 0; padding: 0 0 40px; overflow-x: clip;
   }
   #shelf li {
     position: relative; display: flex; align-items: flex-end; justify-content: center;
-    padding: 40px 24px 18px; margin-bottom: 16px;
+    padding: 28px 14px 14px; margin-bottom: 12px;
   }
   #shelf li::after {
-    content: ""; position: absolute; left: 0; bottom: 0; width: 100vw; height: 18px;
+    content: ""; position: absolute; left: 0; bottom: 0; width: 100vw; height: 14px;
     background: #b9773a; box-shadow: 0 8px 0 #1b372f;
   }
   #shelf a {
@@ -46,11 +46,14 @@
   }
   #shelf a:active { transform: translateY(-8px); }
   #shelf img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; }
-  .label { display: block; padding: 14px 18px 18px; }
-  .label b { display: block; font-size: 24px; line-height: 1.2; }
-  .label span { font-size: 17px; }
+  .label { display: block; padding: 10px 12px 12px; }
+  .label b { display: block; font-size: 20px; line-height: 1.2; }
+  .label span { font-size: 15px; }
+  #groups { display: flex; flex-wrap: wrap; gap: 10px; padding: 16px 40px 0; }
+  #groups button { background: #3d6a5e; color: #fbf3df; padding: 0 18px; }
+  #groups button[aria-pressed="true"] { background: #fbf3df; color: #1d2b33; }
   a:focus-visible, button:focus-visible { outline: 4px solid #f2b33d; outline-offset: 3px; }
-  @media (max-width: 520px) { header { padding: 24px 24px 0; } h1 { font-size: 32px; } }
+  @media (max-width: 520px) { header { padding: 24px 24px 0; } #groups { padding: 16px 24px 0; } h1 { font-size: 32px; } }
   @media (prefers-reduced-motion: reduce) { #shelf a { transition: none; } }
 </style>
 </head>
@@ -59,10 +62,25 @@
   <h1>Game shelf</h1>
   <div id="tools"><span id="note" role="status"></span><button id="update">Get updates</button><button id="install" hidden>Install on this device</button></div>
 </header>
+<nav id="groups" aria-label="Kinds of game"></nav>
 <main><ul id="shelf"></ul></main>
 <script src="games.js"></script>
 <script>
   const shelf = document.getElementById('shelf');
+  // Buttons for each kind of game. The shelf remembers the last choice on this visit.
+  const kinds = ['All', '2 or more players', ...new Set(GAMES.map(g => g.group))];
+  const inKind = (g, k) => k === 'All' || g.group === k || (k === kinds[1] && /[2-9] players/.test(g.detail));
+  function show(kind) {
+    [...shelf.children].forEach((li, i) => { li.hidden = !inKind(GAMES[i], kind); });
+    document.querySelectorAll('#groups button').forEach(b => b.setAttribute('aria-pressed', b.textContent === kind));
+    try { sessionStorage.setItem('kind', kind); } catch (e) {}
+  }
+  for (const k of kinds) {
+    const b = document.createElement('button');
+    b.textContent = k;
+    b.addEventListener('click', () => show(k));
+    document.getElementById('groups').append(b);
+  }
   for (const g of GAMES) {
     const li = document.createElement('li');
     const a = document.createElement('a');
@@ -70,6 +88,7 @@
     const img = document.createElement('img');
     img.src = g.folder + '/cover.svg';
     img.alt = '';
+    img.loading = 'lazy';
     const label = document.createElement('span');
     label.className = 'label';
     const name = document.createElement('b');
@@ -81,6 +100,9 @@
     li.append(a);
     shelf.append(li);
   }
+  let first = 'All';
+  try { first = sessionStorage.getItem('kind') || 'All'; } catch (e) {}
+  show(kinds.includes(first) ? first : 'All');
 
   const install = document.getElementById('install');
   let prompt = null;

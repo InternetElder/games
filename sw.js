@@ -7,13 +7,16 @@ const FILES = ['./', 'games.js', 'manifest.webmanifest', 'icons/icon-192.png', '
   .concat(...self.GAMES.map(g => [g.folder + '/', g.folder + '/cover.svg']));
 
 async function saveAll(strict) {
-  const cache = await caches.open(CACHE);
-  await Promise.all(FILES.map(async f => {
+  const cache = await caches.open(CACHE), list = FILES.slice();
+  // 6 downloads at a time, so an older tablet stays quick.
+  await Promise.all([1, 2, 3, 4, 5, 6].map(async () => {
+   for (let f; (f = list.shift());) {
     try {
       const res = await fetch(f, { cache: 'no-cache' });
       if (!res.ok) throw new Error(f + ' ' + res.status);
       await cache.put(new URL(f, self.registration.scope).href, res);
     } catch (e) { if (strict) throw e; }
+   }
   }));
 }
 
