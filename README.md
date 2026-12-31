@@ -19,6 +19,12 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Game | Folder | Players |
 |---|---|---|
 | Air hockey | `air-hockey/` | 1 or 2 |
+| Four in a row | `four-in-a-row/` | 1 or 2 |
+| Brick breaker | `brick-breaker/` | 1 |
+| Memory pairs | `memory-pairs/` | 1 to 4 |
+| Octopus Vs Giraffe | `octopus-vs-giraffe/` | 1 |
+
+Octopus Vs Giraffe uses 3D graphics. It can be slow on the tablet.
 
 ## Add a game
 

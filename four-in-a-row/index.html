@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Four in a row</title>
+<meta name="theme-color" content="#f3ead8">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #f3ead8; --ink: #2b2a33; --main: #17645a; --focus: #e8553f; --pause: #17645a; --shade: #2b2a33a6; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  #game { position: absolute; inset: 0; display: grid; gap: 12px; padding: 12px; grid-template: "a a2 tools" auto "board board board" 1fr / 1fr 1fr auto; }
+  .who { display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 0 12px; padding: 10px 14px; border-radius: 12px; border: 4px solid transparent; background: #fffaf0; }
+  .who svg { width: 44px; height: 44px; }
+  .who b { font-size: 20px; line-height: 1.2; }
+  .who .wins { font-size: 30px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .who.turn { border-color: #17645a; }
+  .who.turn b::after { content: "Your turn"; display: block; font-size: 15px; font-weight: 600; }
+  .who.turn.cpu b::after { content: "Thinking"; }
+  #p0 { grid-area: a; } #p1 { grid-area: a2; } #tools { grid-area: tools; display: flex; gap: 8px; }
+  #undo:disabled { opacity: .45; }
+  #board { grid-area: board; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  canvas { position: absolute; touch-action: none; }
+  @media (orientation: landscape) {
+    #game { grid-template: "a board tools" auto "x board a2" 1fr / minmax(150px, 1fr) minmax(0, 104vh) minmax(150px, 1fr); }
+    #p1 { align-self: end; } #tools { justify-content: flex-end; }
+    .who { grid-template-columns: 44px 1fr; } .who .wins { grid-column: 2; }
+  }
+  @media (max-width: 620px) and (orientation: portrait) { .who { grid-template-columns: 1fr auto; } .who svg { display: none; } .who b { font-size: 16px; } #undo { padding: 0 10px; } }
+</style>
+</head>
+<body>
+<div id="game">
+  <div class="who" id="p0"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="21" fill="#d8452f"/><circle cx="22" cy="22" r="11" fill="none" stroke="#fff" stroke-width="4"/></svg><b></b><span class="wins">0</span></div>
+  <div class="who" id="p1"><svg viewBox="0 0 44 44"><circle cx="22" cy="22" r="21" fill="#f2b33d"/><path d="M22 11 33 22 22 33 11 22Z" fill="#5b3a00"/></svg><b></b><span class="wins">0</span></div>
+  <div id="tools"><button id="undo">Undo</button><button id="pause" aria-label="Pause"></button></div>
+  <div id="board"><canvas id="discs"></canvas><canvas id="front"></canvas></div>
+</div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup">
+    <div class="row"><button id="two" class="main">2 players</button><button id="one" class="main">1 player</button></div>
+    <p class="name" style="margin-top:16px">Computer level</p>
+    <div class="row"><button data-level="0">Easy</button><button data-level="1">Medium</button><button data-level="2">Hard</button></div>
+  </div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('fourinarow.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('fourinarow.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- Rules. The board has 7 columns and 6 rows. Cell = row * 7 + column, row 0 is the bottom. ----
+const COLS = 7, ROWS = 6, CELLS = 42, ORDER = [3, 2, 4, 1, 5, 0, 6];
+const LINES = [];
+for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) for (const [dc, dr] of [[1, 0], [0, 1], [1, 1], [1, -1]]) {
+  const ec = c + dc * 3, er = r + dr * 3;
+  if (ec < COLS && er >= 0 && er < ROWS) LINES.push([0, 1, 2, 3].map(i => (r + dr * i) * COLS + c + dc * i));
+}
+const linesAt = Array.from({ length: CELLS }, (_, i) => LINES.filter(l => l.includes(i)));
+const cells = new Int8Array(CELLS);      // 0 empty, 1 first player, -1 second player
+const height = new Int8Array(COLS);
+
+function winLine(cell, p) { // the 4 cells of a line through this cell, or null
+  for (const l of linesAt[cell]) if (cells[l[0]] === p && cells[l[1]] === p && cells[l[2]] === p && cells[l[3]] === p) return l;
+  return null;
+}
+function put(c, p) { const cell = height[c]++ * COLS + c; cells[cell] = p; return cell; }
+function take(c) { cells[--height[c] * COLS + c] = 0; }
+
+// ---- Computer player ----
+let level = store.get('level', 0), stopAt = 0, nodes = 0;
+function judge(p) { // a rough value of the position for player p
+  let v = 0;
+  for (const l of LINES) {
+    const a = cells[l[0]], b = cells[l[1]], c = cells[l[2]], d = cells[l[3]], s = a + b + c + d;
+    const n = (a !== 0) + (b !== 0) + (c !== 0) + (d !== 0);
+    if (s === n) v += n * n; else if (s === -n) v -= n * n;
+  }
+  return v * p;
+}
+function search(p, depth, alpha, beta, count) {
+  if (count === CELLS) return 0;
+  if (depth === 0) return judge(p);
+  if ((++nodes & 511) === 0 && performance.now() > stopAt) throw stopAt;
+  for (const c of ORDER) {
+    if (height[c] === ROWS) continue;
+    const won = winLine(put(c, p), p);
+    let v;
+    try { v = won ? 10000 - count : -search(-p, depth - 1, -beta, -alpha, count + 1); } finally { take(c); }
+    if (v >= beta) return v;
+    if (v > alpha) alpha = v;
+  }
+  return alpha;
+}
+function think(p) {
+  const count = moves.length, open = ORDER.filter(c => height[c] < ROWS);
+  if (level === 0 && Math.random() < 0.3) return open[Math.floor(Math.random() * open.length)];
+  if (count === 0) return 3;
+  const deepest = [2, 4, 16][level];
+  stopAt = performance.now() + 450;
+  let best = open[0], list = open.map(c => ({ c, v: 0 }));
+  try {
+    for (let d = 1; d <= deepest; d++) {
+      let top = -99999;
+      for (const m of list) {
+        const won = winLine(put(m.c, p), p);
+        try { m.n = won ? 10000 : -search(-p, d - 1, -99999, level < 2 ? 99999 : -top, count + 1) + (level < 2 ? Math.random() * 4 : 0); } finally { take(m.c); }
+        top = Math.max(top, m.n);
+      }
+      list.forEach(m => { m.v = m.n; });
+      list.sort((a, b) => b.v - a.v);
+      best = list[0].c;
+      if (Math.abs(list[0].v) > 9000) break;
+    }
+  } catch (e) { if (e !== stopAt) throw e; } // out of time: use the last full search
+  return best;
+}
+
+// ---- Match ----
+let players = 2, moves = [], first = 0, wins = [0, 0], state = 'menu', over = null, timer = 0;
+let hover = -1, pointer = null, fall = null; // fall = the disc that drops now
+const toMove = () => (first + moves.length) % 2;       // 0 or 1
+const sign = i => i ? -1 : 1;
+const isCpu = () => players === 1 && toMove() === 1;
+
+function save() { store.set('match', moves.length || wins[0] || wins[1] ? { players, level, moves, first, wins, done: !!over } : null); }
+function load(list) {
+  cells.fill(0); height.fill(0); moves = [];
+  for (const c of list) { put(c, sign(toMove())); moves.push(c); }
+}
+function hud() {
+  [0, 1].forEach(i => {
+    const e = $('p' + i);
+    e.querySelector('b').textContent = i ? (players === 1 ? 'Computer' : 'Yellow') : 'Red';
+    e.querySelector('.wins').textContent = wins[i];
+    e.classList.toggle('turn', !over && toMove() === i);
+    e.classList.toggle('cpu', players === 1 && i === 1);
+  });
+  $('undo').disabled = !!over || !!fall || isCpu() || moves.length < (players === 1 ? (first ? 3 : 2) : 1);
+}
+function play(c) {
+  if (height[c] === ROWS || over || fall) return;
+  const p = sign(toMove()), cell = put(c, p);
+  moves.push(c);
+  hover = -1;
+  const line = winLine(cell, p);
+  if (line) { over = { line, by: p === 1 ? 0 : 1 }; wins[over.by]++; } else if (moves.length === CELLS) over = { line: [], by: -1 };
+  save();
+  fall = { cell, y: ROWS + 0.5, v: 0, p };
+  hud(); wake();
+}
+function landed() {
+  fall = null;
+  tone(190, 90, 0.12, 0.35, 'triangle');
+  hud(); draw();
+  if (over) {
+    if (over.by >= 0) tune(players === 1 && over.by === 1 ? [330, 262, 196] : [392, 523, 659, 784]);
+    clearTimeout(timer); timer = setTimeout(showOver, 1500);
+  } else cpuTurn();
+}
+function cpuTurn() {
+  clearTimeout(timer);
+  if (state === 'play' && !over && isCpu()) timer = setTimeout(() => { if (state === 'play' && isCpu()) play(think(-1)); }, 350);
+}
+function start(n, list, f, w, lev) {
+  if (lev !== undefined) { level = lev; levels(); }
+  players = n; first = f; wins = w; over = null; fall = null; hover = -1; pointer = null;
+  load(list);
+  fullScreen(); begin();
+}
+function begin() {
+  state = 'play'; $('panel').hidden = true;
+  keepAwake(); hud(); draw();
+  if (over && !fall) { clearTimeout(timer); timer = setTimeout(showOver, 600); } else if (fall) wake(); else cpuTurn();
+}
+$('undo').onclick = () => {
+  if ($('undo').disabled || state !== 'play') return;
+  load(moves.slice(0, players === 1 ? -2 : -1));
+  save(); hud(); draw();
+};
+
+// ---- Drawing: the board front is drawn once. The discs are drawn only when something changes. ----
+const dc = $('discs').getContext('2d'), fc = $('front').getContext('2d');
+let S = 80, ratio = 1;
+function resize() {
+  const box = $('board'), w = box.clientWidth, h = box.clientHeight;
+  S = Math.max(20, Math.min(w / (COLS + 0.4), h / (ROWS + 1.5)));
+  const cw = S * (COLS + 0.4), ch = S * (ROWS + 1.5);
+  ratio = Math.min(devicePixelRatio || 1, 1.5);
+  for (const id of ['discs', 'front']) {
+    const cv = $(id);
+    cv.width = Math.round(cw * ratio); cv.height = Math.round(ch * ratio);
+    cv.style.cssText = `width:${cw}px;height:${ch}px;left:${(w - cw) / 2}px;top:${(h - ch) / 2}px`;
+  }
+  const k = S * ratio, c = fc;
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.fillStyle = '#17645a';
+  c.beginPath(); c.moveTo(0, 1.1); c.lineTo(COLS + 0.4, 1.1); c.lineTo(COLS + 0.4, ROWS + 1.5); c.lineTo(0, ROWS + 1.5); c.fill();
+  c.fillStyle = '#1f7f72'; c.fillRect(0.12, 1.2, COLS + 0.16, ROWS + 0.18);
+  c.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < CELLS; i++) { c.beginPath(); c.arc(cx(i % 7), cy(i / 7 | 0), 0.4, 0, 7); c.fill(); }
+  c.globalCompositeOperation = 'source-over';
+  c.strokeStyle = '#124f47'; c.lineWidth = 0.05;
+  for (let i = 0; i < CELLS; i++) { c.beginPath(); c.arc(cx(i % 7), cy(i / 7 | 0), 0.42, 0, 7); c.stroke(); }
+  draw();
+}
+const cx = c => c + 0.7, cy = r => ROWS + 0.78 - r;
+function disc(x, y, p, alpha) {
+  const c = dc;
+  c.globalAlpha = alpha || 1;
+  c.fillStyle = p > 0 ? '#d8452f' : '#f2b33d';
+  c.beginPath(); c.arc(x, y, 0.43, 0, 7); c.fill();
+  if (p > 0) { c.strokeStyle = '#fff'; c.lineWidth = 0.08; c.beginPath(); c.arc(x, y, 0.22, 0, 7); c.stroke(); }
+  else { c.fillStyle = '#5b3a00'; c.beginPath(); c.moveTo(x, y - 0.22); c.lineTo(x + 0.22, y); c.lineTo(x, y + 0.22); c.lineTo(x - 0.22, y); c.fill(); }
+  c.globalAlpha = 1;
+}
+function draw() {
+  const c = dc, k = S * ratio;
+  c.setTransform(k, 0, 0, k, 0, 0);
+  c.clearRect(0, 0, COLS + 1, ROWS + 2);
+  c.fillStyle = '#e4d7bd'; c.fillRect(0.12, 1.2, COLS + 0.16, ROWS + 0.18);
+  if (hover >= 0) {
+    c.fillStyle = '#cbe3d8'; c.fillRect(cx(hover) - 0.45, 1.2, 0.9, ROWS + 0.18);
+    disc(cx(hover), 0.55, sign(toMove()), height[hover] === ROWS ? 0.3 : 1);
+  }
+  for (let i = 0; i < CELLS; i++) if (cells[i] && !(fall && fall.cell === i)) disc(cx(i % 7), cy(i / 7 | 0), cells[i], over && !fall && over.line.length && !over.line.includes(i) ? 0.3 : 1);
+  if (fall) disc(cx(fall.cell % 7), cy(fall.y), fall.p);
+}
+let running = false, last = 0;
+function wake() { if (!running) { running = true; last = performance.now(); requestAnimationFrame(frame); } }
+function frame(now) {
+  running = false;
+  if (!fall || state !== 'play') return;
+  const dt = clamp((now - last) / 1000, 0, 0.04), end = fall.cell / 7 | 0;
+  last = now;
+  fall.v += 55 * dt; fall.y -= fall.v * dt;
+  if (calm || fall.y <= end) { landed(); return; }
+  draw();
+  running = true; requestAnimationFrame(frame);
+}
+
+// ---- Touch: slide to choose a column, let go to drop ----
+const board = $('board');
+function column(e) { const r = $('front').getBoundingClientRect(); return clamp(Math.floor((e.clientX - r.left) / S - 0.2), 0, COLS - 1); }
+board.addEventListener('pointerdown', e => {
+  if (state !== 'play' || over || fall || isCpu() || pointer !== null) return;
+  pointer = e.pointerId; hover = column(e); draw();
+  try { board.setPointerCapture(pointer); } catch (err) {}
+});
+board.addEventListener('pointermove', e => {
+  if (e.pointerId !== pointer) return;
+  const c = column(e);
+  if (c !== hover) { hover = c; draw(); }
+});
+board.addEventListener('pointerup', e => {
+  if (e.pointerId !== pointer) return;
+  pointer = null;
+  const c = hover; hover = -1;
+  if (state === 'play' && c >= 0) play(c);
+  draw();
+});
+board.addEventListener('pointercancel', e => { if (e.pointerId === pointer) { pointer = null; hover = -1; draw(); } });
+
+// ---- Screens ----
+function levels() { document.querySelectorAll('[data-level]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.level === level)); }
+function valid(m) {
+  if (!m || (m.players !== 1 && m.players !== 2) || !Array.isArray(m.moves) || m.moves.length > CELLS || !Array.isArray(m.wins)) return false;
+  const h = Array(7).fill(0);
+  return m.moves.every(c => Number.isInteger(c) && c >= 0 && c < 7 && ++h[c] <= ROWS);
+}
+function showMenu() {
+  state = 'menu'; clearTimeout(timer);
+  const m = store.get('match', null), ok = valid(m);
+  panel('Four in a row', 'Slide a finger over the board to choose a column. Lift your finger to drop the disc. Get four in a line to win.',
+    ok ? 'Continue: Red ' + m.wins[0] + ', ' + (m.players === 1 ? 'Computer ' : 'Yellow ') + m.wins[1] : '',
+    ok ? () => m.done ? start(m.players, [], 1 - m.first, m.wins, m.level) : start(m.players, m.moves, m.first, m.wins, m.level) : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  state = 'paused'; clearTimeout(timer); pointer = null; hover = -1; draw();
+  panel('Paused', 'The game is saved.', 'Keep playing', begin, false);
+}
+function showOver() {
+  if (state !== 'play' || !over) return;
+  state = 'over';
+  const name = players === 1 ? ['You win', 'The computer wins'] : ['Red wins', 'Yellow wins'];
+  panel(over.by < 0 ? 'It is a draw' : name[over.by], 'Red ' + wins[0] + ', ' + (players === 1 ? 'Computer ' : 'Yellow ') + wins[1] + '. The other player starts the next game.',
+    'Play again', () => start(players, [], 1 - first, wins), false);
+}
+$('two').onclick = () => start(2, [], 0, [0, 0]);
+$('one').onclick = () => start(1, [], 0, [0, 0]);
+document.querySelectorAll('[data-level]').forEach(b => b.onclick = () => { level = +b.dataset.level; store.set('level', level); levels(); });
+addEventListener('resize', resize);
+levels(); hud(); resize(); showMenu();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

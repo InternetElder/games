@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Memory pairs</title>
+<meta name="theme-color" content="#274b6d">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #274b6d; --ink: #fff; --main: #b13f5c; --focus: #ffcf5c; --pause: #173450; --shade: #14283dc0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  #game { position: absolute; inset: 0; padding: 12px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 12px; }
+  #bar { display: flex; gap: 10px; align-items: stretch; }
+  #who { flex: 1; display: flex; gap: 10px; min-width: 0; }
+  .p { flex: 0 1 210px; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px; padding: 0 16px; border-radius: 10px; background: #173450; font-weight: 700; border: 4px solid #173450; }
+  .p b { font-size: 26px; font-variant-numeric: tabular-nums; }
+  .p.turn { background: #fff; color: #1d2b33; border-color: #ffcf5c; }
+  #grid { display: grid; place-content: center; gap: 10px; min-width: 0; }
+  .c { position: relative; display: block; min-height: 48px; padding: 0; background: none; border-radius: 12px; }
+  .c i { position: absolute; inset: 0; border-radius: 12px; backface-visibility: hidden; transition: transform .22s; display: grid; place-items: center; }
+  .c .b { background: #e9a13b; border: 6px solid #f6c56f; }
+  .c .b::after { content: ""; width: 34%; aspect-ratio: 1; background: #f6c56f; transform: rotate(45deg); border-radius: 12%; }
+  .c .f { background: #fff; transform: rotateY(180deg); }
+  .c .f svg { width: 78%; height: 78%; }
+  .c.up .b { transform: rotateY(180deg); }
+  .c.up .f { transform: none; }
+  .c.done { opacity: .38; }
+  .c:active { filter: none; }
+  @media (prefers-reduced-motion: reduce) { .c i { transition: none; } }
+  @media (max-width: 620px) { .p { padding: 0 8px; font-size: 14px; } .p b { font-size: 20px; } #grid { gap: 6px; } }
+</style>
+</head>
+<body>
+<div id="game">
+  <div id="bar"><div id="who"></div><button id="pause" aria-label="Pause"></button></div>
+  <div id="grid"></div>
+</div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup">
+    <p class="name">Players</p>
+    <div class="row"><button data-players="1">1</button><button data-players="2">2</button><button data-players="3">3</button><button data-players="4">4</button></div>
+    <p class="name" style="margin-top:14px">Cards</p>
+    <div class="row"><button data-size="0">12</button><button data-size="1">20</button><button data-size="2">30</button></div>
+    <button id="fresh" class="main" style="width:100%;margin-top:18px">New game</button>
+  </div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('memorypairs.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('memorypairs.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- The pictures: 15 drawings on a 64 x 64 grid ----
+const PICTURES = [
+  ['Fish', '<path d="M6 32q18-22 38-4l14-12v32L44 36Q24 54 6 32Z" fill="#e8733a"/><circle cx="19" cy="29" r="3.5" fill="#1d2b33"/><path d="M29 23q6 9 0 18" fill="none" stroke="#fff" stroke-width="3"/>'],
+  ['Boat', '<path d="M34 6v34h22Z" fill="#d8452f"/><path d="M30 14v26H12Z" fill="#f2b33d"/><path d="M6 44h52l-9 14H15Z" fill="#2b62b8"/>'],
+  ['Sun', '<path d="M32 2v60M2 32h60M11 11l42 42M53 11 11 53" stroke="#f2a01f" stroke-width="6" stroke-linecap="round"/><circle cx="32" cy="32" r="17" fill="#ffcb3d" stroke="#fff" stroke-width="3"/>'],
+  ['Moon', '<path d="M42 6A27 27 0 1 0 58 44 23 23 0 0 1 42 6Z" fill="#6b5bb5"/><circle cx="24" cy="36" r="4" fill="#9b8dda"/><circle cx="34" cy="48" r="3" fill="#9b8dda"/>'],
+  ['Heart', '<path d="M32 57C-6 32 8 6 24 9q6 1 8 8 2-7 8-8c16-3 30 23-8 48Z" fill="#d6365e"/>'],
+  ['Leaf', '<path d="M8 56C4 20 26 6 58 6c0 34-16 54-44 44Z" fill="#3f9a54"/><path d="M8 58 42 22M24 41V28M31 34h13" fill="none" stroke="#d9f0d4" stroke-width="3.5"/>'],
+  ['House', '<path d="M12 30h40v28H12Z" fill="#eec48a"/><path d="M4 32 32 6l28 26Z" fill="#a8432a"/><path d="M27 40h12v18H27Z" fill="#5a3a22"/>'],
+  ['Key', '<circle cx="19" cy="32" r="13" fill="none" stroke="#b98412" stroke-width="8"/><path d="M32 32h28M46 32v13M56 32v10" stroke="#b98412" stroke-width="8"/>'],
+  ['Umbrella', '<path d="M32 30v22q0 7 7 7t7-7" fill="none" stroke="#5a3a22" stroke-width="5"/><path d="M4 34a28 28 0 0 1 56 0q-7-6-14 0-7-6-14 0-7-6-14 0-7-6-14 0Z" fill="#1c8c8c"/><path d="M18 34Q20 14 32 6q12 8 14 28-7-6-14 0-7-6-14 0Z" fill="#7fd1c7"/>'],
+  ['Cup', '<path d="M44 24h6q9 0 9 9t-9 9h-7" fill="none" stroke="#4a7fc4" stroke-width="6"/><path d="M8 18h38v24q0 14-14 14H22Q8 56 8 42Z" fill="#4a7fc4"/><path d="M8 28h38v8H8Z" fill="#fff"/><path d="M20 12q-4-4 0-8M33 12q-4-4 0-8" fill="none" stroke="#9aa8b5" stroke-width="3"/>'],
+  ['Kite', '<path d="M36 2 56 24 26 46 14 14Z" fill="#8e44ad"/><path d="M36 2 26 46M14 14l42 10" stroke="#f0d9fa" stroke-width="3"/><path d="M26 46q-14 2-10 9t-10 7" fill="none" stroke="#1d2b33" stroke-width="3"/>'],
+  ['Mushroom', '<path d="M24 34h16l3 24H21Z" fill="#ecd9bd"/><path d="M4 38C4 0 60 0 60 38Z" fill="#c92f2f"/><circle cx="21" cy="25" r="5" fill="#fff"/><circle cx="38" cy="17" r="5" fill="#fff"/><circle cx="48" cy="30" r="4" fill="#fff"/>'],
+  ['Rocket', '<path d="M24 46h16l-8 16Z" fill="#f2a01f"/><path d="M20 32 8 48l14-2ZM44 32l12 16-14-2Z" fill="#d8452f"/><path d="M32 2q18 18 10 44H22Q14 20 32 2Z" fill="#8493a3"/><circle cx="32" cy="24" r="6" fill="#bfe6fa" stroke="#2f4152" stroke-width="3"/>'],
+  ['Balloon', '<path d="M32 46q8 8-2 16" fill="none" stroke="#1d2b33" stroke-width="3"/><ellipse cx="32" cy="24" rx="19" ry="22" fill="#ec5f9a"/><path d="M26 49h12l-6-6Z" fill="#b83a70"/><path d="M22 20q1-9 9-10" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/>'],
+  ['Tree', '<path d="M27 44h10v16H27Z" fill="#7a4a26"/><path d="M32 2 50 24H14Z" fill="#1f6b4a"/><path d="M32 14 58 46H6Z" fill="#2a8a5f"/>']
+];
+const SIZES = [[4, 3], [5, 4], [6, 5]];
+
+// ---- Match ----
+let players = clamp(store.get('players', 2) | 0, 1, 4), size = clamp(store.get('size', 1) | 0, 0, 2);
+let g = null, state = 'menu', open = [], timer = 0, cards = [];
+// g = { players, size, deck: picture numbers, done: true for found cards, scores, turn, tries }
+
+function deal(n, s) {
+  const count = SIZES[s][0] * SIZES[s][1] / 2;
+  const mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+  const set = mix(PICTURES.map((_, i) => i)).slice(0, count), size2 = count * 2;
+  return { players: n, size: s, deck: mix(set.concat(set)), done: Array(size2).fill(false), scores: Array(n).fill(0), turn: 0, tries: 0 };
+}
+function start(game) {
+  g = game; open = []; clearTimeout(timer);
+  build(); hud(); save(); fullScreen(); begin();
+}
+function begin() { state = 'play'; $('panel').hidden = true; keepAwake(); if (open.length === 2) settle(); }
+const finished = () => g.done.every(Boolean);
+function save() { store.set('match', g && !finished() ? g : null); }
+
+function build() {
+  const box = $('grid');
+  box.textContent = '';
+  cards = g.deck.map((pic, i) => {
+    const b = document.createElement('button');
+    b.className = 'c';
+    b.innerHTML = '<i class="b"></i><i class="f"><svg viewBox="0 0 64 64">' + PICTURES[pic][1] + '</svg></i>';
+    b.addEventListener('pointerdown', () => flip(i));
+    b.addEventListener('click', e => { if (e.detail === 0) flip(i); }); // keyboard
+    box.append(b);
+    return b;
+  });
+  cards.forEach((_, i) => show(i));
+  layout();
+}
+function show(i) {
+  const up = g.done[i] || open.includes(i), b = cards[i];
+  b.classList.toggle('up', up); b.classList.toggle('done', g.done[i] && !open.includes(i));
+  b.setAttribute('aria-label', up ? PICTURES[g.deck[i]][0] : 'Card ' + (i + 1));
+}
+function layout() {
+  if (!g) return;
+  const box = $('grid'), w = box.clientWidth, h = box.clientHeight, gap = innerWidth <= 620 ? 6 : 10;
+  let [cols, rows] = SIZES[g.size];
+  if (h > w) [cols, rows] = [rows, cols];
+  const s = Math.floor(Math.min((w - gap * (cols - 1)) / cols, (h - gap * (rows - 1)) / rows, 230));
+  box.style.gridTemplateColumns = 'repeat(' + cols + ',' + s + 'px)';
+  box.style.gridAutoRows = s + 'px';
+}
+function hud() {
+  const who = $('who');
+  who.textContent = '';
+  const chip = (name, value, turn) => {
+    const d = document.createElement('div'), n = document.createElement('span'), v = document.createElement('b');
+    d.className = 'p' + (turn ? ' turn' : ''); n.textContent = name; v.textContent = value; d.append(n, v); who.append(d);
+  };
+  if (g.players === 1) { chip('Pairs', g.scores[0]); chip('Turns', g.tries); }
+  else g.scores.forEach((s, i) => chip((g.players > 2 && innerWidth <= 620 ? 'P' : 'Player ') + (i + 1), s, i === g.turn));
+}
+
+function flip(i) {
+  wakeAudio();
+  if (state !== 'play' || open.length === 2 || g.done[i] || open.includes(i)) return;
+  open.push(i); show(i);
+  tone(420, 560, 0.07, 0.18, 'triangle');
+  if (open.length === 2) settle();
+}
+function settle() {
+  const [a, b] = open, same = g.deck[a] === g.deck[b];
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    if (state !== 'play') return;               // paused: this runs again after the pause
+    open = []; g.tries++;
+    if (same) { g.done[a] = g.done[b] = true; g.scores[g.turn]++; tune([523, 784]); }
+    else g.turn = (g.turn + 1) % g.players;     // a pair gives another turn
+    show(a); show(b); hud(); save();
+    if (finished()) timer = setTimeout(showOver, 700);
+  }, same ? 550 : 1200);
+}
+function showOver() {
+  if (state !== 'play') return;
+  state = 'over';
+  tune([392, 523, 659, 784]);
+  let title, text;
+  if (g.players === 1) {
+    const best = store.get('best' + g.size, 0), record = !best || g.tries < best;
+    if (record) store.set('best' + g.size, g.tries);
+    title = 'All pairs found';
+    text = 'You used ' + g.tries + ' turns. ' + (record ? 'This is your new best for ' + g.deck.length + ' cards.' : 'Your best for ' + g.deck.length + ' cards is ' + best + '.');
+  } else {
+    const top = Math.max(...g.scores), who = g.scores.map((s, i) => s === top ? i + 1 : 0).filter(Boolean);
+    title = who.length > 1 ? 'It is a draw' : 'Player ' + who[0] + ' wins';
+    text = g.scores.map((s, i) => 'Player ' + (i + 1) + ': ' + s).join(', ') + '.';
+  }
+  panel(title, text, 'Play again', () => start(deal(g.players, g.size)), false);
+}
+
+// ---- Screens ----
+function valid(m) {
+  if (!m || !SIZES[m.size] || !(m.players >= 1 && m.players <= 4) || !Array.isArray(m.deck) || !Array.isArray(m.done) || !Array.isArray(m.scores)) return false;
+  const n = SIZES[m.size][0] * SIZES[m.size][1];
+  return m.deck.length === n && m.done.length === n && m.scores.length === m.players && m.scores.every(Number.isFinite) && m.turn >= 0 && m.turn < m.players && m.deck.every(p => PICTURES[p]);
+}
+function showMenu() {
+  state = 'menu'; clearTimeout(timer);
+  const m = store.get('match', null), ok = valid(m) && m.tries > 0;
+  panel('Memory pairs', 'Turn over 2 cards. If they match, you keep the pair and take another turn.',
+    ok ? 'Continue: ' + m.done.filter(Boolean).length / 2 + ' of ' + m.deck.length / 2 + ' pairs found' : '', ok ? () => start(m) : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  state = 'paused'; clearTimeout(timer);
+  if (finished()) { state = 'play'; showOver(); return; }
+  panel('Paused', 'The game is saved.', 'Keep playing', begin, false);
+}
+function choices() {
+  document.querySelectorAll('[data-players]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.players === players));
+  document.querySelectorAll('[data-size]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.size === size));
+}
+document.querySelectorAll('[data-players]').forEach(b => b.onclick = () => { players = +b.dataset.players; store.set('players', players); choices(); });
+document.querySelectorAll('[data-size]').forEach(b => b.onclick = () => { size = +b.dataset.size; store.set('size', size); choices(); });
+$('fresh').onclick = () => start(deal(players, size));
+addEventListener('resize', () => { layout(); if (g) hud(); });
+choices(); g = deal(players, size); build(); hud(); showMenu();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>

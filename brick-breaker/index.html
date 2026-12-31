@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Brick breaker</title>
+<meta name="theme-color" content="#17202b">
+<link rel="manifest" href="../manifest.webmanifest">
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+  :root { --bg: #17202b; --ink: #f4efe4; --main: #a8432a; --focus: #f2b33d; --pause: #3a4a5c; --shade: #17202bb8; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--bg); }
+  body {
+    position: fixed; inset: 0; color: var(--ink); font: 18px/1.4 system-ui, Roboto, sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+  }
+  [hidden] { display: none !important; }
+  button, .link {
+    display: flex; align-items: center; justify-content: center; min-height: 56px; padding: 0 20px;
+    border: 0; border-radius: 10px; background: #e3e6ea; color: #1d2b33; text-decoration: none;
+    font: 700 18px system-ui, Roboto, sans-serif; touch-action: manipulation;
+  }
+  button:active, .link:active { filter: brightness(.9); }
+  button:focus-visible, .link:focus-visible { outline: 4px solid var(--focus); outline-offset: 2px; }
+  button.main { background: var(--main); color: #fff; }
+  button[aria-pressed="true"] { background: var(--main); color: #fff; }
+  #pause { width: 64px; min-height: 56px; padding: 0; background: var(--pause); }
+  #pause::before { content: ""; width: 16px; height: 18px; border: solid #fff; border-width: 0 5px; }
+  #panel { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px; background: var(--shade); overflow: auto; touch-action: pan-y; }
+  #card { width: min(480px, 100%); padding: 28px; border-radius: 16px; background: #fff; color: #1d2b33; display: grid; gap: 12px; }
+  h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em; }
+  #text { margin: 0 0 6px; }
+  .row { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+  .row button, .row .link { padding: 0 8px; }
+  .name { margin: 4px 0 8px; font-weight: 700; }
+  canvas { position: absolute; left: 0; top: 0; touch-action: none; }
+  #bar { position: absolute; left: 0; right: 0; top: 0; height: 72px; padding: 8px 16px; display: flex; align-items: center; gap: 28px; pointer-events: none; font-weight: 600; }
+  #bar b { font-size: 26px; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  #bar button { pointer-events: auto; margin-left: auto; }
+  #hint { position: absolute; left: 0; right: 0; text-align: center; font-weight: 700; font-size: 20px; pointer-events: none; }
+  @media (max-width: 620px) { #bar { gap: 14px; font-size: 15px; } #bar b { font-size: 20px; margin-left: 4px; } }
+</style>
+</head>
+<body>
+<canvas id="wall"></canvas>
+<canvas id="play"></canvas>
+<div id="bar"><span>Level<b id="hLevel">1</b></span><span>Score<b id="hScore">0</b></span><span>Balls left<b id="hLives">3</b></span><button id="pause" aria-label="Pause"></button></div>
+<div id="hint" role="status"></div>
+<div id="panel"><div id="card">
+  <h1 id="title"></h1>
+  <p id="text"></p>
+  <button id="resume" class="main"></button>
+  <div id="setup"><button id="fresh" class="main" style="width:100%">New game</button></div>
+  <div class="row">
+    <button id="sound"></button><button id="menu">Main menu</button><a class="link" id="shelf" href="../">Game shelf</a>
+  </div>
+</div></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// ---- Saved data (the game still works if storage is not available) ----
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('brickbreaker.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('brickbreaker.' + k, JSON.stringify(v)); } catch (e) {} }
+};
+
+// ---- Sound: starts only after a tap ----
+let sound = store.get('sound', true), audio = null;
+function wakeAudio() {
+  if (!sound) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+  } catch (e) { audio = null; }
+}
+function tone(freq, end, length, volume, type, delay) {
+  if (!sound || !audio || audio.state !== 'running') return;
+  const t = audio.currentTime + (delay || 0), o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(end, t + length);
+  g.gain.setValueAtTime(volume, t); g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + length);
+}
+const tune = notes => notes.forEach((f, i) => tone(f, f, 0.22, 0.2, 'triangle', i * 0.11));
+function soundLabel() { $('sound').textContent = sound ? 'Sound on' : 'Sound off'; }
+$('sound').onclick = () => { sound = !sound; store.set('sound', sound); wakeAudio(); soundLabel(); };
+document.addEventListener('click', wakeAudio, true);
+soundLabel();
+
+// ---- Screen ----
+function keepAwake() { try { navigator.wakeLock.request('screen').catch(() => {}); } catch (e) {} }
+function fullScreen() { // hide the browser bars when the game runs in a normal tab
+  if (matchMedia('(display-mode: browser)').matches && document.documentElement.requestFullscreen && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  }
+}
+let resumeAction = null;
+function panel(title, text, resumeText, action, show) {
+  $('title').textContent = title;
+  $('text').textContent = text;
+  resumeAction = action;
+  $('resume').hidden = !action;
+  $('resume').textContent = resumeText || '';
+  $('setup').hidden = !show;
+  $('menu').hidden = show;
+  $('panel').hidden = false;
+}
+$('resume').onclick = () => resumeAction && resumeAction();
+$('menu').onclick = () => showMenu();
+$('pause').onclick = () => pause();
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); else if (state === 'play') keepAwake(); });
+addEventListener('pagehide', () => pause());
+addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable && !(e.target.closest && e.target.closest('#panel'))) e.preventDefault(); }, { passive: false });
+
+// ---- The field, in field units ----
+const W = 1200, H = 1000, BW = 100, BH = 46, TOP = 80, COLS = 12, R = 14, BATY = 930, BATH = 26, STEP = 1 / 240;
+// Levels: . empty, 1 to 6 colours, # takes 2 hits, X cannot break.
+const LEVELS = [
+  ['............', '.1111111111.', '.2222222222.', '.3333333333.', '.4444444444.'],
+  ['.....11.....', '....1221....', '...123321...', '..12344321..', '.1234554321.', '123455554321'],
+  ['5.5.5.5.5.5.', '.4.4.4.4.4.4', '3.3.3.3.3.3.', '.2.2.2.2.2.2', '1.1.1.1.1.1.', '.6.6.6.6.6.6'],
+  ['222222222222', '2..........2', '2.33333333.2', '2.3######3.2', '2.33333333.2', '2..........2'],
+  ['..66....66..', '.6666..6666.', '.6666666666.', '..66666666..', '...666666...', '....6666....', '.....66.....'],
+  ['444..44..444', '444..44..444', '............', 'XX.######.XX', '............', '555..55..555', '555..55..555'],
+  ['1...2..3...4', '11..22.33..4', '111.22333.44', '#.#.#..#.#.#', '444.33222.11', '4..33.22..11'],
+  ['.....##.....', '...######...', '..11111111..', '.11.1111.11.', '.1111111111.', '...2.22.2...', '..2.2..2.2..'],
+  ['333333333333', 'X.X.X..X.X.X', '555555555555', '............', '222222222222', '.X.X.XX.X.X.'],
+  ['#..........#', '##........##', '1##......##1', '11##....##11', '111##..##111', '1111####1111'],
+  ['6.44.66.44.6', '6.44.66.44.6', '6.##.66.##.6', '6.44.66.44.6', '6.44.66.44.6', '..XX....XX..'],
+  ['############', '#1212121212#', '#2323232323#', '#34XX44XX43#', '#4545454545#', '#5656565656#', '############']
+];
+const COLORS = { 1: '#e0563f', 2: '#ee9136', 3: '#f3c648', 4: '#5bb873', 5: '#4a9ed8', 6: '#b07ad6', '#': '#c3cbd4', '-': '#8390a0', X: '#4b5a6b' };
+const GIFTS = ['wide', 'ball', 'slow', 'life'];
+
+const makeBall = () => ({ on: false, held: false, x: 0, y: 0, vx: 0, vy: 0, px: 0, py: 0 });
+const balls = [makeBall(), makeBall(), makeBall()];              // reused, so play makes no garbage
+const gifts = [{ on: false, x: 0, y: 0, k: 0 }, { on: false, x: 0, y: 0, k: 0 }];
+const bat = { x: W / 2, w: 190, tx: W / 2 };
+let grid = [], left = 0, level = 0, score = 0, lives = 3, best = store.get('best', 0);
+let state = 'menu', wide = 0, slow = 0, idle = 0, sinceGift = 0, shown = -1;
+
+const speed = () => Math.min(1080, 640 + level * 28) * (slow > 0 ? 0.68 : 1);
+
+function setLevel(n, saved) {
+  level = n;
+  grid = saved ? saved.split('') : LEVELS[n % LEVELS.length].map(r => r).join('').split('');
+  left = grid.filter(b => b !== '.' && b !== 'X').length;
+  wide = slow = idle = 0; sinceGift = 0;
+  gifts.forEach(g => { g.on = false; });
+  hold();
+}
+function hold() { // put one ball on the bat
+  balls.forEach(b => { b.on = b.held = false; });
+  balls[0].on = balls[0].held = true;
+}
+function launch() {
+  const b = balls[0];
+  if (!b.held) return;
+  b.held = false;
+  const a = (Math.random() - 0.5) * 0.7, v = speed();
+  b.vx = Math.sin(a) * v; b.vy = -Math.cos(a) * v;
+  tone(300, 500, 0.08, 0.2, 'triangle');
+}
+function save(gone) {
+  store.set('game', gone ? null : { level, score, lives, grid: grid.join('') });
+  if (score > best) { best = score; store.set('best', best); }
+}
+
+// ---- Bricks ----
+function hitBrick(i) {
+  const b = grid[i];
+  idle = b === 'X' ? idle : 0;
+  if (b === 'X') { tone(700, 650, 0.05, 0.12, 'square'); return; }
+  if (b === '#') { grid[i] = '-'; score += 10; tone(520, 480, 0.06, 0.15, 'square'); drawBrick(i); return; }
+  grid[i] = '.'; left--; score += 20 + level * 2;
+  tone(420 + (6 - (i / COLS | 0)) * 60, 300, 0.09, 0.25, 'triangle');
+  drawBrick(i);
+  if (++sinceGift > 7 && Math.random() < 0.3) {
+    const g = gifts.find(q => !q.on);
+    if (g) {
+      sinceGift = 0; g.on = true; g.x = (i % COLS + 0.5) * BW; g.y = TOP + ((i / COLS | 0) + 0.5) * BH;
+      const r = Math.random(); g.k = r < 0.36 ? 0 : r < 0.7 ? 1 : r < 0.93 ? 2 : 3;
+    }
+  }
+}
+function catchGift(g) {
+  g.on = false; score += 50;
+  tune([523, 784]);
+  if (g.k === 0) wide = 15;
+  else if (g.k === 2) slow = 10;
+  else if (g.k === 3) lives = Math.min(9, lives + 1);
+  else {
+    const from = balls.find(b => b.on && !b.held);
+    if (!from) { lives = Math.min(9, lives + 1); return; }
+    let side = 1;
+    for (const b of balls) if (!b.on) {
+      const v = speed();
+      b.on = true; b.held = false; b.x = from.x; b.y = from.y; b.vx = side * v * 0.5; b.vy = -v * 0.866; side = -side;
+    }
+  }
+}
+
+// ---- Physics ----
+function moveBall(b, dt) {
+  if (b.held) { b.x = bat.x; b.y = BATY - R - 1; return; }
+  const v = speed(), now = Math.hypot(b.vx, b.vy) || 1;
+  b.vx *= v / now; b.vy *= v / now;
+  if (Math.abs(b.vy) < v * 0.22) { b.vy = (b.vy < 0 ? -1 : 1) * v * 0.22; } // never travel flat
+  b.x += b.vx * dt; b.y += b.vy * dt;
+  if (b.x < R) { b.x = R; b.vx = Math.abs(b.vx); tone(200, 180, 0.04, 0.12, 'triangle'); }
+  if (b.x > W - R) { b.x = W - R; b.vx = -Math.abs(b.vx); tone(200, 180, 0.04, 0.12, 'triangle'); }
+  if (b.y < R) { b.y = R; b.vy = Math.abs(b.vy); tone(200, 180, 0.04, 0.12, 'triangle'); }
+  if (b.y > H + 40) { b.on = false; return; }
+  // bat
+  if (b.vy > 0 && b.y + R > BATY && b.y - R < BATY + BATH && Math.abs(b.x - bat.x) < bat.w / 2 + R) {
+    const a = clamp((b.x - bat.x) / (bat.w / 2), -1, 1) * 1.05;
+    b.vx = Math.sin(a) * v; b.vy = -Math.cos(a) * v; b.y = BATY - R;
+    tone(260, 330, 0.07, 0.25, 'triangle');
+    return;
+  }
+  // bricks: check the cells that the ball touches, and use the deepest contact
+  const c0 = Math.max(0, (b.x - R) / BW | 0), c1 = Math.min(COLS - 1, (b.x + R) / BW | 0);
+  const r0 = Math.max(0, Math.floor((b.y - R - TOP) / BH)), r1 = Math.floor((b.y + R - TOP) / BH);
+  let hit = -1, deep = 0, hx = 0, hy = 0;
+  for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+    const i = r * COLS + c;
+    if (i >= grid.length || grid[i] === '.') continue;
+    const nx = clamp(b.x, c * BW, (c + 1) * BW), ny = clamp(b.y, TOP + r * BH, TOP + (r + 1) * BH);
+    const dx = b.x - nx, dy = b.y - ny, d = Math.hypot(dx, dy);
+    if (d < R && R - d > deep) { deep = R - d; hit = i; hx = dx; hy = dy; }
+  }
+  if (hit < 0) return;
+  const c = hit % COLS, r = hit / COLS | 0;
+  const open = (cc, rr) => cc >= 0 && cc < COLS && (rr < 0 || rr * COLS + cc >= grid.length || grid[rr * COLS + cc] === '.');
+  let flat = Math.abs(hy) >= Math.abs(hx);                // true = hit from above or below
+  if (hx && hy) {                                         // a corner: ignore a side that another brick covers
+    if (!open(c, r + Math.sign(hy))) flat = false; else if (!open(c + Math.sign(hx), r)) flat = true;
+  }
+  if (!hx && !hy) flat = true;
+  if (flat) { const s = hy ? Math.sign(hy) : -Math.sign(b.vy); b.vy = s * Math.abs(b.vy); b.y += s * deep; }
+  else { const s = Math.sign(hx); b.vx = s * Math.abs(b.vx); b.x += s * deep; }
+  hitBrick(hit);
+}
+function step(dt) {
+  const goal = wide > 0 ? 290 : 190;
+  bat.w += clamp(goal - bat.w, -400 * dt, 400 * dt);
+  bat.tx = clamp(bat.tx, bat.w / 2, W - bat.w / 2);
+  bat.x += (bat.tx - bat.x) * 0.3;
+  if (wide > 0) wide -= dt;
+  if (slow > 0) slow -= dt;
+  let any = false;
+  for (const b of balls) if (b.on) { moveBall(b, dt); any = any || b.on; if (!left) break; }
+  if (!left) { cleared(); return; }
+  for (const g of gifts) if (g.on) {
+    g.y += 260 * dt;
+    if (g.y > BATY - 24 && g.y < BATY + 40 && Math.abs(g.x - bat.x) < bat.w / 2 + 40) catchGift(g);
+    else if (g.y > H + 40) g.on = false;
+  }
+  if (!balls[0].held && (idle += dt) > 12) {             // the ball is in a loop: turn it a little
+    idle = 6;
+    for (const b of balls) if (b.on) { const a = Math.random() < 0.5 ? 0.3 : -0.3, x = b.vx; b.vx = x * Math.cos(a) - b.vy * Math.sin(a); b.vy = x * Math.sin(a) + b.vy * Math.cos(a); }
+  }
+  if (!any) lost();
+}
+function lost() {
+  lives--; wide = slow = idle = 0;
+  gifts.forEach(g => { g.on = false; });
+  tone(300, 90, 0.4, 0.3, 'triangle');
+  if (lives > 0) { hold(); save(); return; }
+  const record = score > 0 && score >= best;
+  save(true);
+  state = 'over'; hud();
+  panel('Game over', 'You reached level ' + (level + 1) + ' with ' + score + ' points. ' + (record ? 'This is your new best score.' : 'Your best score is ' + best + '.'), 'Play again', () => start(0, 0, 3), false);
+}
+function cleared() {
+  score += 200;
+  tune([392, 523, 659, 784]);
+  setLevel(level + 1);
+  save(); drawWall(); drawPlay();
+}
+
+// ---- Drawing: bricks are drawn once and then one at a time. Each frame redraws only what moves. ----
+const wallCv = $('wall'), playCv = $('play'), wc = wallCv.getContext('2d'), pc = playCv.getContext('2d');
+let view = { s: 1, ox: 0, oy: 0 }, quality = 1, ratio = 1;
+const old = new Float32Array(48); let oldN = 0, clearAll = true;
+function setView(c) { c.setTransform(view.s * ratio, 0, 0, view.s * ratio, view.ox * ratio, view.oy * ratio); }
+function resize() {
+  const w = innerWidth, h = innerHeight, bar = 72;
+  const s = Math.min((w - 16) / W, (h - bar - 8) / H);
+  // In portrait, the space below the field is for the finger.
+  view = { s, ox: (w - W * s) / 2, oy: bar + Math.max(0, (h - bar - 8 - H * s) * 0.3) };
+  ratio = Math.min(devicePixelRatio || 1, 1920 / Math.max(w, h)) * quality;
+  for (const cv of [wallCv, playCv]) {
+    cv.width = Math.round(w * ratio); cv.height = Math.round(h * ratio);
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
+  }
+  $('hint').style.top = view.oy + H * s * 0.68 + 'px';
+  drawWall(); clearAll = true; drawPlay();
+}
+function drawBrick(i) {
+  const b = grid[i], x = i % COLS * BW, y = TOP + (i / COLS | 0) * BH, c = wc;
+  c.fillStyle = '#223041'; c.fillRect(x, y, BW, BH);
+  if (b === '.') return;
+  c.fillStyle = COLORS[b]; c.fillRect(x + 3, y + 3, BW - 6, BH - 6);
+  c.fillStyle = '#00000030'; c.fillRect(x + 3, y + BH - 11, BW - 6, 8);
+  if (b === '-') { c.strokeStyle = '#17202b'; c.lineWidth = 4; c.beginPath(); c.moveTo(x + 24, y + 3); c.lineTo(x + 44, y + 22); c.lineTo(x + 36, y + 30); c.lineTo(x + 58, y + BH - 3); c.stroke(); }
+  if (b === 'X') { c.fillStyle = '#8c9bab'; for (const [a, d] of [[12, 12], [BW - 20, 12], [12, BH - 20], [BW - 20, BH - 20]]) c.fillRect(x + a, y + d, 8, 8); }
+}
+function drawWall() {
+  const c = wc;
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.fillStyle = '#17202b'; c.fillRect(0, 0, wallCv.width, wallCv.height);
+  setView(c);
+  c.fillStyle = '#3a4a5c'; c.fillRect(-8, -8, W + 16, H + 8);
+  c.fillStyle = '#223041'; c.fillRect(0, 0, W, H);
+  for (let i = 0; i < grid.length; i++) if (grid[i] !== '.') drawBrick(i);
+}
+function dirty(x, y, w, h) { if (oldN < 48) { old[oldN++] = x - 4; old[oldN++] = y - 4; old[oldN++] = w + 8; old[oldN++] = h + 8; } }
+function drawPlay() {
+  const c = pc;
+  if (clearAll) { c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, playCv.width, playCv.height); setView(c); clearAll = false; }
+  else for (let i = 0; i < oldN; i += 4) c.clearRect(old[i], old[i + 1], old[i + 2], old[i + 3]);
+  oldN = 0;
+  const x = bat.x - bat.w / 2;
+  c.fillStyle = '#f4efe4'; c.fillRect(x, BATY, bat.w, BATH);
+  c.fillStyle = '#e0563f'; c.fillRect(x, BATY, 26, BATH); c.fillRect(x + bat.w - 26, BATY, 26, BATH);
+  dirty(x, BATY, bat.w, BATH);
+  for (const g of gifts) if (g.on) {
+    c.fillStyle = '#f4efe4'; c.fillRect(g.x - 38, g.y - 24, 76, 48);
+    c.fillStyle = c.strokeStyle = '#17202b'; c.lineWidth = 6;
+    if (g.k === 0) { c.fillRect(g.x - 26, g.y - 5, 52, 10); c.fillRect(g.x - 28, g.y - 13, 6, 26); c.fillRect(g.x + 22, g.y - 13, 6, 26); }
+    else if (g.k === 1) for (let i = -1; i < 2; i++) { c.beginPath(); c.arc(g.x + i * 21, g.y, 8, 0, 7); c.fill(); }
+    else if (g.k === 2) { c.beginPath(); c.arc(g.x, g.y, 16, 0, 7); c.stroke(); c.beginPath(); c.moveTo(g.x, g.y - 10); c.lineTo(g.x, g.y); c.lineTo(g.x + 8, g.y); c.stroke(); }
+    else { c.fillStyle = '#c93a2b'; c.fillRect(g.x - 5, g.y - 17, 10, 34); c.fillRect(g.x - 17, g.y - 5, 34, 10); }
+    dirty(g.x - 38, g.y - 24, 76, 48);
+  }
+  c.fillStyle = slow > 0 ? '#8fd0f5' : '#fff';
+  for (const b of balls) if (b.on) { c.beginPath(); c.arc(b.x, b.y, R, 0, 6.2832); c.fill(); dirty(b.x - R, b.y - R, 2 * R, 2 * R); }
+}
+function hud() {
+  const k = level * 1e8 + score * 10 + lives + (balls[0].held && state === 'play' ? 0.5 : 0);
+  if (k === shown) return;
+  shown = k;
+  $('hLevel').textContent = level + 1; $('hScore').textContent = score; $('hLives').textContent = lives;
+  $('hint').textContent = balls[0].held && state === 'play' ? 'Drag anywhere to move the bat. Lift your finger to launch.' : '';
+}
+
+// ---- Main loop ----
+let last = 0, spare = 0, frames = 0, frameTime = 0, slowRuns = 0, running = false;
+function frame(now) {
+  if (state !== 'play') { running = false; return; }
+  requestAnimationFrame(frame);
+  const real = Math.max(0, (now - last) / 1000);
+  last = now;
+  spare += Math.min(real, 0.05);
+  while (spare >= STEP && state === 'play') { step(STEP); spare -= STEP; }
+  hud(); drawPlay();
+  // If the device is slow, draw with fewer pixels.
+  frames++; frameTime += real;
+  if (frameTime >= 1) {
+    slowRuns = frames / frameTime < 45 ? slowRuns + 1 : 0;
+    if (slowRuns >= 3 && quality > 0.5) { quality -= 0.25; slowRuns = 0; resize(); }
+    frames = frameTime = 0;
+  }
+}
+function begin() {
+  state = 'play'; $('panel').hidden = true; spare = 0; last = performance.now(); frames = frameTime = 0;
+  keepAwake(); hud();
+  if (!running) { running = true; requestAnimationFrame(frame); }
+}
+function start(n, points, balls_, saved) {
+  score = points; lives = balls_;
+  bat.x = bat.tx = W / 2; bat.w = 190; pointer = null;
+  setLevel(n, saved);
+  drawWall(); clearAll = true; drawPlay(); save();
+  fullScreen(); begin();
+}
+
+// ---- Touch: the bat follows how far the finger moves, so the finger never hides it ----
+let pointer = null, lastX = 0;
+addEventListener('pointerdown', e => {
+  if (state !== 'play' || pointer !== null || e.target.closest('button')) return;
+  pointer = e.pointerId; lastX = e.clientX;
+});
+addEventListener('pointermove', e => {
+  if (e.pointerId !== pointer) return;
+  if (state === 'play') bat.tx = clamp(bat.tx + (e.clientX - lastX) / view.s * 1.25, bat.w / 2, W - bat.w / 2);
+  lastX = e.clientX;
+});
+addEventListener('pointerup', e => { if (e.pointerId === pointer) { pointer = null; if (state === 'play') launch(); } });
+addEventListener('pointercancel', e => { if (e.pointerId === pointer) pointer = null; });
+
+// ---- Screens ----
+function saved() {
+  const g = store.get('game', null);
+  return g && Number.isInteger(g.level) && g.level >= 0 && g.lives > 0 && g.lives < 10 && Number.isFinite(g.score) &&
+    typeof g.grid === 'string' && g.grid.length === LEVELS[g.level % LEVELS.length].length * COLS && /^[.1-6#X-]+$/.test(g.grid) && /[1-6#-]/.test(g.grid) ? g : null;
+}
+function showMenu() {
+  state = 'menu';
+  const g = saved();
+  panel('Brick breaker', 'Drag a finger to move the bat and keep the ball in play. Break every brick to reach the next level. Catch the falling cards for help.' + (best ? ' Your best score is ' + best + '.' : ''),
+    g ? 'Continue: level ' + (g.level + 1) + ', ' + g.score + ' points' : '', g ? () => start(g.level, g.score, g.lives, g.grid) : null, true);
+}
+function pause() {
+  if (state !== 'play') return;
+  state = 'paused'; pointer = null; save();
+  panel('Paused', 'Level ' + (level + 1) + ', ' + score + ' points. The game is saved.', 'Keep playing', begin, false);
+}
+$('fresh').onclick = () => start(0, 0, 3);
+addEventListener('resize', resize);
+setLevel(0); hud(); resize(); showMenu();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('../sw.js', { updateViaCache: 'none' }).catch(() => {});
+</script>
+</body>
+</html>
