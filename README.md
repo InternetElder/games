@@ -24,6 +24,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Gravity Golf | `gravity-golf/` | 1 |
 | Hungry snake | `hungry-snake/` | 1 |
 | Star patrol | `star-patrol/` | 1 |
+| Santa Invaders | `santa-invaders/` | 1 |
 | Garden guard | `garden-guard/` | 1 |
 | Bubble burst | `bubble-burst/` | 1 |
 | Hill hopper | `hill-hopper/` | 1 |
