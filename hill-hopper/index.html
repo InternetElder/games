@@ -685,6 +685,7 @@ function drawLand(g, A, th, x0, y0, x1, y1, fake) { // squares x0..x1, y0..y1. f
 // ==== The game ====
 const fresh = { v: 2, done: {}, coins: 0, own: { j: [0], h: [0] }, top: 0, hat: 0, up: {}, sec: [], at: [0, 0] };
 let P = store.get('p', null); if (!P || P.v !== 2) P = JSON.parse(JSON.stringify(fresh)); const keep = () => store.set('p', P);
+for (const w of P.sec) if (!P.done[w + '-2']) P.done[w + '-2'] = { c: 0, t: 0 }; // the first version left the level of a star door open, and the road stopped there
 let level = clamp(store.get('opt.level', 1), 0, 2), S = 1, W = 0, H = 0, K = 1, zone = null, all = [], R = null, me = null, cam = { x: 0, y: 0 }, foes = [], shots = [], drops = [], bits = [], boss = null, iris = null, shake = 0, flash = 0, told = '', toldT = 0, winT = 0, bellA = 0, bumps = [], floes = [], pinA = 0, th = THEMES.meadow, clockBank = 0, tickN = 0, air = [], deadT = 0, baseY = 0, friendAt = null, zAlpha = 1;
 const isDone = (w, n) => !!P.done[w + '-' + n], isOpen = (w, n) => n === 5 ? P.sec.includes(w) : n ? isDone(w, n - 1) : w === 0 || isDone(w - 1, 4);
 const up = k => P.up[k] || 0, maxHearts = () => [5, 3, 2][level] + up('heart'), bitsOf = (w, n) => (P.done[w + '-' + n] || { c: 0 }).c, count = b => (b & 1) + (b >> 1 & 1) + (b >> 2 & 1), allCarrots = () => Object.values(P.done).reduce((a, d) => a + count(d.c), 0);
@@ -884,10 +885,12 @@ function look(now2) { // the camera
   cam.x += (px - cam.x) * Math.min(1, DT * (boss ? 5 : 4.2)); if (me.x - cam.x < W * 0.16) cam.x = me.x - W * 0.16; if (me.x - cam.x > W * 0.84) cam.x = me.x - W * 0.84; if (!wide) cam.x = clamp(cam.x, 0, L - W); if (deadT) return;
   let under = me.on || me.swim; if (!under && me.vy > 0) { const X = Math.floor(me.x / T); for (let y = Math.floor(me.y / T); y < zone.R; y++) if (cell(X, y) !== ' ') { under = true; break; } } const sy = me.y - cam.y; if (me.on || me.swim) cam.ty = me.y - base; else if (sy < H * 0.3) cam.ty = me.y - H * 0.3; else if (under && sy > H * 0.74) cam.ty = me.y - H * 0.7; ty = clamp(cam.ty, -3 * T, zone.R * T - H * (W > H ? 1 : 0.85)); cam.y += (ty - cam.y) * Math.min(1, DT * (sy < H * 0.2 || sy > H * 0.8 ? 8 : 4));
 }
+function roadOn(w) { for (; w < 6; w++) for (let i = 0; i < 5; i++) if (!isDone(w, i)) return isOpen(w, i) ? [w, i] : null; return null; } // the first level that is not complete
 function finish() { // a level is complete
   const { w, n } = R, k = w + '-' + n, old = P.done[k], first = !old, b = R.bits | R.was, more = R.secret; if (boss) friendAt = null; if (more && !P.sec.includes(w)) P.sec.push(w); const time = Math.round(R.time * 10) / 10, best2 = !old || !old.t || time < old.t;
-  if (!more) { P.done[k] = { c: b, t: best2 ? time : old.t }; const bonus = count(R.bits & ~R.was) * 10 + (first ? 10 : 0); P.coins += bonus; R.coins += bonus; } else if (old) old.c = b; else R.keep = b; keep(); store.set('game', null); iris = null; winT = 0; state = 'clear'; boss = null;
-  const castle2 = n === 4, last = w === 5 && castle2, nx = more ? [w, 5] : castle2 ? (w < 5 ? [w + 1, 0] : null) : n === 5 ? null : [w, n + 1]; R.next = nx;
+  if (!more) { P.done[k] = { c: b, t: best2 ? time : old.t }; const bonus = count(R.bits & ~R.was) * 10 + (first ? 10 : 0); P.coins += bonus; R.coins += bonus; } else P.done[k] = { c: b, t: old ? old.t : 0 }; keep(); // a star door also completes its level, so the road stays open
+  store.set('game', null); iris = null; winT = 0; state = 'clear'; boss = null;
+  const castle2 = n === 4, last = w === 5 && castle2, nx = more ? [w, 5] : castle2 ? (w < 5 ? [w + 1, 0] : null) : n === 5 ? roadOn(w) : [w, n + 1]; R.next = nx;
   $('result').innerHTML = '<div class="got">' + [0, 1, 2].map(i => icon('carrot').replace('<svg', '<svg class="' + (i < count(b) ? 'on' : '') + '"')).join('') + '<span class="sr">' + count(b) + ' of 3 carrots</span></div><div class="stat">' + icon('coin') + '<span class="sr">Coins </span><b>+' + R.coins + '</b></div>' + (more ? '' : '<div class="stat">' + icon('clock') + '<span class="sr">Time </span><b>' + clockText(time) + '</b></div>');
   card(more ? 'You found a secret level!' : last ? 'You saved all your friends!' : castle2 ? 'You saved ' + FRIENDS[w] + '!' : levelOf(w, n)[0] + ' is complete', 'happy', nx ? 'play' : 'map', nx ? 'Next level' : 'Map', () => { if (nx) { P.at = nx; keep(); begin(null); } else { showMenu(); openMap(); } }, { result: true, row: true }); if (!castle2) say('win');
 }
