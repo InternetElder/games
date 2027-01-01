@@ -806,9 +806,16 @@ function hiss(f0, f1, len, vol, type = 'lowpass') {
   if (!sound || !audio || audio.state !== 'running') return; if (!noise) { noise = audio.createBuffer(1, audio.sampleRate, audio.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
   const t = audio.currentTime, n = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain(); n.buffer = noise; n.loop = true; f.type = type; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + len); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + len); n.connect(f).connect(g).connect(audio.destination); n.start(t, Math.random() * 0.8); n.stop(t + len);
 }
+function soft(f0, f1, len, vol, type = 'sine', delay = 0) { // a round note that starts gently, so it has no click
+  if (!sound || !audio || audio.state !== 'running') return; const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + len); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.012); g.gain.exponentialRampToValueAtTime(0.001, t + len); o.connect(g).connect(audio.destination); o.start(t); o.stop(t + len);
+}
+function zap(r) { // a space 'pyoo': a fast fall in pitch, then a quiet echo. Large ships sound lower.
+  const f = clamp(1500 - r * 18, 620, 1150) * 1.0595 ** pick([0, 3, 5, 7]); soft(f, f * 0.22, 0.2, 0.13); soft(f * 0.5, f * 0.13, 0.26, 0.1); soft(f * 0.75, f * 0.2, 0.16, 0.045, 'sine', 0.1);
+}
 const SAY = { // name: [shortest time between two, the sound]
-  shot: [0.14, () => tone(1250, 420, 0.06, 0.018, 'square')], pop: [0.05, r => { hiss(2600, 220, 0.22, 0.2); tone(420 - r * 4, 80, 0.14, 0.11, 'triangle'); }], crack: [0.06, () => { hiss(1500, 300, 0.14, 0.18); tone(170, 60, 0.1, 0.16, 'triangle'); }],
-  boom: [0.2, () => { hiss(1400, 50, 1.1, 0.42); tone(130, 30, 0.9, 0.42, 'triangle'); }], hit: [0.2, () => { hiss(900, 80, 0.5, 0.34); tone(330, 55, 0.5, 0.26, 'sawtooth'); }], spit: [0.12, () => tone(360, 190, 0.12, 0.07, 'square')],
+  shot: [0.14, () => tone(1250, 420, 0.06, 0.018, 'square')], pop: [0.05, zap], crack: [0.06, () => soft(210, 85, 0.16, 0.2)],
+  boom: [0.2, () => { hiss(1400, 50, 1.1, 0.42); tone(130, 30, 0.9, 0.42, 'triangle'); }], hit: [0.2, () => { soft(520, 90, 0.5, 0.26); soft(390, 62, 0.6, 0.2, 'triangle', 0.05); }], spit: [0.12, () => tone(360, 190, 0.12, 0.07, 'square')],
   gem: [0.045, () => { const n = 1.0595 ** pick([0, 3, 7, 12]); tone(1175 * n, 1175 * n, 0.09, 0.055, 'sine'); }], power: [0.1, () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f * 1.01, 0.16, 0.13, 'triangle', i * 0.055))], ready: [1, () => { tone(440, 880, 0.3, 0.12, 'triangle'); tone(880, 880, 0.4, 0.1, 'sine', 0.25); }],
   nova: [0.5, () => { hiss(300, 5200, 0.35, 0.24, 'bandpass'); hiss(2400, 40, 1.5, 0.5); tone(90, 25, 1.3, 0.5, 'triangle'); tone(1400, 90, 0.9, 0.1, 'sawtooth'); }], beam: [0.15, () => { tone(950, 130, 0.4, 0.09, 'sawtooth'); tone(1900, 300, 0.3, 0.05, 'square'); }], warn: [0.2, () => [0, 0.14].forEach(d => tone(740, 740, 0.09, 0.1, 'square', d))],
   siren: [1, () => [0, 0.8, 1.6].forEach(d => { tone(300, 620, 0.4, 0.13, 'sawtooth', d); tone(620, 300, 0.36, 0.13, 'sawtooth', d + 0.38); })], whoosh: [0.1, () => hiss(400, 3200, 0.3, 0.22, 'bandpass')], mirror: [0.06, () => tone(1500, 2300, 0.07, 0.07, 'sine')]
@@ -860,6 +867,7 @@ G = {
   portrait, controls: screens
 };
 function stepShip(dt) {
+  if (!(dt > 0)) return; // the first step after a pause can last 0 seconds: the speed is then not a number
   const x0 = ship.was === undefined ? ship.x : ship.was; const kx = (keys.has('ArrowRight') || keys.has('KeyD')) - (keys.has('ArrowLeft') || keys.has('KeyA')), ky = (keys.has('ArrowDown') || keys.has('KeyS')) - (keys.has('ArrowUp') || keys.has('KeyW')); ship.x += kx * 620 * dt; ship.y += ky * 560 * dt; if (pull && !grab) ship.y -= pull * dt; else if (pull) ship.y -= pull * 0.6 * dt;
   ship.x = clamp(ship.x, 34, W - 34); ship.y = clamp(ship.y, 130, H - 44); ship.was = ship.x; ship.lean += (clamp((ship.x - x0) / dt / 900, -1, 1) - ship.lean) * Math.min(1, dt * 12); if (over) return; if (!win) fire(dt);
   if (power.comet > 0) for (const f of foes.slice()) if (Math.hypot(f.x - ship.x, f.y - ship.y) < f.r + 46) hurt(f, (f.boss ? 90 : 400) * dt, f.x, f.y);
