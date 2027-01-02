@@ -27,7 +27,7 @@ self.GAMES = [
   { folder: 'lights-off', name: 'Lights off', detail: '1 player', group: 'Puzzles' },
   { folder: 'picture-logic', name: 'Picture logic', detail: '1 player', group: 'Puzzles' },
   { folder: 'box-pusher', name: 'Box pusher', detail: '1 player', group: 'Puzzles' },
-  { folder: 'colour-flood', name: 'Colour flood', detail: '1 player', group: 'Puzzles' },
+  { folder: 'colour-flood', name: 'Colour flood', detail: '1 or 2 players', group: 'Puzzles' },
   { folder: 'sand-sort', name: 'Sand sort', detail: '1 player', group: 'Puzzles' },
   { folder: 'code-breaker', name: 'Code breaker', detail: '1 or 2 players', group: 'Puzzles' },
   { folder: 'peg-jump', name: 'Peg jump', detail: '1 player', group: 'Puzzles' },
