@@ -581,7 +581,7 @@ const keep = () => store.set('profile', P);
 // The board games share 1 purse and the look of the 2 people.
 const ME = Object.assign({ coins: 0, me: { sp: 'fox', top: '#3f8df2', hat: '' }, pal: { sp: 'panda', top: '#e5484f', hat: '' }, hats: [''], kinds: [] }, (() => { try { return JSON.parse(localStorage.getItem('boardgames.me')) || {}; } catch (e) { return {}; } })());
 const keepMe = () => { try { localStorage.setItem('boardgames.me', JSON.stringify(ME)); } catch (e) {} };
-const tall = () => SH >= SW, scene = () => M && M.scene !== undefined && state !== 'menu' ? M.scene : P.use.scene, human = i => M && M.seats[i].who !== 'cpu', myTurn = () => state === 'play' && !busy && !endT && !waiting && human(S.turn);
+const tall = () => SH >= SW, scene = () => M && M.scene !== undefined && state !== 'menu' ? M.scene : P.use.scene, human = i => !!(M && M.seats[i]) && M.seats[i].who !== 'cpu', myTurn = () => state === 'play' && !busy && !endT && !waiting && human(S.turn);
 
 // ---- Sound: soft notes ----
 function soft(f0, f1, len, vol, type = 'sine', delay = 0) {
@@ -661,8 +661,8 @@ function drawSeat(i) {
   if (on) { const k = 0.5 + 0.5 * Math.sin(now * 4.5); rr(c, q.px - 7 - k * 3, q.py - 7 - k * 3, q.pw + 14 + k * 6, q.ph + 14 + k * 6, q.ph * 0.55, 'rgba(255,214,84,' + (0.55 + k * 0.35) + ')'); }
   const body = () => { c.save(); c.translate(q.x, q.y); c.scale(q.s, q.s); critter(c, C, { mood: m, t: now, look: [ax / d, ay / d * 0.8] }); c.restore(); };
   if (!q.tail) { body(); plate(c); } else { plate(c); body(); }
-  const v = B.value ? B.value(i) : '', has = v !== '' && v !== null, fs = Math.min(q.ph * 0.38, 27), x0 = q.px + (q.tail ? Math.max(18, 14 * q.s) : 16); let nm = nameOf(i); const size = has ? q.ph * 0.56 : 0; c.font = '800 ' + fs + 'px ui-rounded, system-ui, Roboto, sans-serif'; const vs = String(v).length > 3 ? size * 0.72 : size, vw = has ? vs * 0.62 * String(v).length + 10 : 0, room = q.pw - 36 - vw - (B.badge ? q.ph * 0.66 : 0), wd = c.measureText(nm).width, k = Math.min(1, room / wd);
-  let X = x0; if (B.badge) { c.save(); c.translate(X + q.ph * 0.27, q.py + q.ph / 2); B.badge(i, q.ph * 0.3); c.restore(); X += q.ph * 0.66; } words(c, nm, X, q.py + q.ph / 2 + 1, fs * k, '#fff', 'left', 4, 'rgba(30,20,50,.5)'); if (has) words(c, String(v), q.px + q.pw - 18, q.py + q.ph / 2 + 1, vs, '#fff', 'right', 5, 'rgba(30,20,50,.55)');
+  const v = B.value ? B.value(i) : '', has = v !== '' && v !== null, fs = Math.min(q.ph * 0.38, 27), x0 = q.px + (q.tail ? Math.max(18, 14 * q.s) : 16); let nm = nameOf(i); const size = has ? q.ph * 0.56 : 0; c.font = '800 ' + fs + 'px ui-rounded, system-ui, Roboto, sans-serif'; const vs = String(v).length > 3 ? size * 0.72 : size, vw = has ? vs * 0.62 * String(v).length + 10 : 0, room = q.pw - 36 - vw - (B.badge ? q.ph * 0.66 : 0), wd = c.measureText(nm).width, tight = B.badge && room / wd < 0.6, k = Math.min(1, (tight ? room + q.ph * 0.66 : room) / wd);
+  let X = x0; if (B.badge && !tight) { c.save(); c.translate(X + q.ph * 0.27, q.py + q.ph / 2); B.badge(i, q.ph * 0.3); c.restore(); X += q.ph * 0.66; } words(c, nm, X, q.py + q.ph / 2 + 1, fs * k, '#fff', 'left', 4, 'rgba(30,20,50,.5)'); if (has) words(c, String(v), q.px + q.pw - 18, q.py + q.ph / 2 + 1, vs, '#fff', 'right', 5, 'rgba(30,20,50,.55)');
 }
 function drawBubble(i) {
   const b = bubbles[i], q = seats[i]; if (!b || !q || now > b.until) return; const k = Math.min(1, (now - b.from) / 0.18, (b.until - now) / 0.15), f = clamp(q.bw * 0.088, 14, 22); c.font = '700 ' + f + 'px ui-rounded, system-ui, Roboto, sans-serif'; const L = lines(c, b.t, q.bw - 34), w = Math.min(q.bw, Math.max(...L.map(l => c.measureText(l).width)) + 34), h = L.length * f * 1.24 + 20;
