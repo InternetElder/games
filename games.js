@@ -35,7 +35,7 @@ self.GAMES = [
   { folder: 'word-search', name: 'Word search', detail: '1 player', group: 'Words and quiz' },
   { folder: 'word-grid', name: 'Word grid', detail: '1 player', group: 'Words and quiz' },
   { folder: 'letter-jumble', name: 'Letter jumble', detail: '1 player', group: 'Words and quiz' },
-  { folder: 'pin-the-planet', name: 'Pin the Planet', detail: '1 player, needs the internet', group: 'Words and quiz' },
+  { folder: 'pin-the-planet', name: 'Pin the Planet', detail: '1 player, online', group: 'Words and quiz' },
   { folder: 'team-quiz', name: 'Team quiz', detail: '1 to 4 teams', group: 'Words and quiz' },
   { folder: 'quick-maths', name: 'Quick maths', detail: '1 or 2 players', group: 'Words and quiz' },
   { folder: 'four-in-a-row', name: 'Four in a row', detail: '1 or 2 players', group: 'Board games' },
