@@ -47,10 +47,10 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Sand sort | `sand-sort/` | 1 |
 | Code breaker | `code-breaker/` | 1 or 2 |
 | Peg jump | `peg-jump/` | 1 |
-| Word guess | `word-guess/` | 1 |
-| Word search | `word-search/` | 1 |
-| Word grid | `word-grid/` | 1 |
-| Letter jumble | `letter-jumble/` | 1 |
+| Word guess | `word-guess/` | 1 or 2 |
+| Word search | `word-search/` | 1 or 2 |
+| Word grid | `word-grid/` | 1 to 4 |
+| Letter jumble | `letter-jumble/` | 1 or 2 |
 | Pin the Planet | `pin-the-planet/` | 1 |
 | Team quiz | `team-quiz/` | 1 to 4 teams |
 | Quick maths | `quick-maths/` | 1 or 2 |
