@@ -51,6 +51,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Word search | `word-search/` | 1 |
 | Word grid | `word-grid/` | 1 |
 | Letter jumble | `letter-jumble/` | 1 |
+| Pin the Planet | `pin-the-planet/` | 1 |
 | Team quiz | `team-quiz/` | 1 to 4 teams |
 | Quick maths | `quick-maths/` | 1 or 2 |
 | Four in a row | `four-in-a-row/` | 1 or 2 |
@@ -71,6 +72,8 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Beat maker | `beat-maker/` | 1 or 2 |
 
 Octopus Vs Giraffe 3D uses 3D graphics. On a touchscreen, it starts with fast graphics. To change this, tap **Graphics: fast** on the first screen.
+
+Pin the Planet gets its pictures and its street map from the internet. You cannot play it without an internet connection. The pictures come from Panoramax and Wikimedia Commons. The map data comes from OpenStreetMap through OpenFreeMap.
 
 ## Add a game
 
