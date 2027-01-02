@@ -22,7 +22,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Air hockey | `air-hockey/` | 1 or 2 |
 | Brick breaker | `brick-breaker/` | 1 |
 | Gravity Golf | `gravity-golf/` | 1 |
-| Hungry snake | `hungry-snake/` | 1 |
+| Hungry snake | `hungry-snake/` | 1 or 2 |
 | Star patrol | `star-patrol/` | 1 |
 | Santa Invaders | `santa-invaders/` | 1 |
 | Garden guard | `garden-guard/` | 1 |

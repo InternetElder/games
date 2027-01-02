@@ -6,7 +6,7 @@ self.GAMES = [
   { folder: 'air-hockey', name: 'Air hockey', detail: '1 or 2 players', group: 'Arcade' },
   { folder: 'brick-breaker', name: 'Brick breaker', detail: '1 player', group: 'Arcade' },
   { folder: 'gravity-golf', name: 'Gravity Golf', detail: '1 player, course editor', group: 'Arcade' },
-  { folder: 'hungry-snake', name: 'Hungry snake', detail: '1 player', group: 'Arcade' },
+  { folder: 'hungry-snake', name: 'Hungry snake', detail: '1 or 2 players', group: 'Arcade' },
   { folder: 'star-patrol', name: 'Star patrol', detail: '1 player', group: 'Arcade' },
   { folder: 'santa-invaders', name: 'Santa Invaders', detail: '1 player', group: 'Arcade' },
   { folder: 'garden-guard', name: 'Garden guard', detail: '1 player', group: 'Arcade' },
