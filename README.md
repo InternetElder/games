@@ -30,7 +30,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Hill hopper | `hill-hopper/` | 1 |
 | Tank duel | `tank-duel/` | 1 or 2 |
 | Table tennis | `table-tennis/` | 1 or 2 |
-| Reaction duel | `reaction-duel/` | 2 |
+| Reaction duel | `reaction-duel/` | 1 or 2 |
 | Octopus Vs Giraffe 3D | `octopus-vs-giraffe/` | 1 |
 | Falling bricks | `falling-bricks/` | 1 |
 | Block fit | `block-fit/` | 1 |

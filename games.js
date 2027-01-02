@@ -14,7 +14,7 @@ self.GAMES = [
   { folder: 'hill-hopper', name: 'Hill hopper', detail: '1 player', group: 'Arcade' },
   { folder: 'tank-duel', name: 'Tank duel', detail: '1 or 2 players', group: 'Arcade' },
   { folder: 'table-tennis', name: 'Table tennis', detail: '1 or 2 players', group: 'Arcade' },
-  { folder: 'reaction-duel', name: 'Reaction duel', detail: '2 players', group: 'Arcade' },
+  { folder: 'reaction-duel', name: 'Reaction duel', detail: '1 or 2 players', group: 'Arcade' },
   { folder: 'octopus-vs-giraffe', name: 'Octopus Vs Giraffe 3D', detail: '1 player, newer devices', group: 'Arcade' },
   { folder: 'falling-bricks', name: 'Falling bricks', detail: '1 player', group: 'Puzzles' },
   { folder: 'block-fit', name: 'Block fit', detail: '1 player', group: 'Puzzles' },
