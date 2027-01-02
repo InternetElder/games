@@ -665,12 +665,13 @@ ICON.boss = '<path class="solid" stroke-width="1.4" d="M5 8l3-3.500h8L19 8v9l-3 
 // ---- The game ----
 let grid, hp, tre, now_, next, held, canHold, score, rows, used, fall = 0, rest = 0, need, secs, clearing = null, riseT = 0, riseN = 0, attack = 0, bossMax = 0, bossHit = 0, slow_ = 0, shake = 0, moodT = 0, mood = '', dropT = 0, slide = 0, ghost = null, gesture = null, B = { x: 0, y: 0, s: 30 }, side_ = {};
 const BOSSES = ['Ram', 'Scoop', 'Saw', 'Claw', 'Forge', 'Crusher'];
+const EASE = { 24: { stone: 0 }, 27: { gem: 5, stone: 1, fill: 4 }, 28: { gem: 5, stone: 1, fill: 4 }, 34: { gem: 8, riseN: 2 }, 35: { stone: 2 }, 37: { gem: 6, stone: 2, fill: 4 }, 44: { gem: 6, riseN: 3 }, 47: { gem: 7, stone: 2, fill: 4 }, 55: { gem: 8, stone: 3 }, 57: { gem: 7, stone: 2, fill: 4 }, 58: { gem: 7, riseN: 4 } }; // levels that the test player lost too often
 function level(i) {
   const a = i / 10 | 0, n = i % 10, L = { rows: 0, fill: 0, gem: 0, stone: 0, rise: 0, riseN: 0, boss: 0, v: Math.max(0.2, 0.95 - i * 0.0105), pat: n };
   if (n === 9) { L.boss = 8 + a * 2; L.fill = a; return L; } if (n % 3 === 0 || n === 1) L.rows = 5 + (n >> 1) + a * 2; if (n % 3 === 2 || n === 4) { L.gem = 3 + (n >> 1) + a; L.fill = 3 + (n >> 2) + (a >> 2); } if (n === 7) { L.gem = 5 + a; L.fill = 5 + (a >> 1); }
-  if (a > 0 && n > 2) L.fill = Math.max(L.fill, 2 + (n >> 2)); if (a >= 2 && (n % 2 === 1 || n > 5)) { L.stone = 2 + (a >> 1) + (n >> 2); L.fill = Math.max(L.fill, 4); } if ((a === 1 && n > 4) || (a >= 3 && n % 2 === 0)) { L.rise = Math.max(18, 28 - a * 2); L.riseN = 2 + a; L.stone = 0; if (L.gem) L.fill = 4; } if (!L.rows && !L.gem) L.rows = 6 + a * 2; return L;
+  if (a > 0 && n > 2) L.fill = Math.max(L.fill, 2 + (n >> 2)); if (a >= 2 && (n % 2 === 1 || n > 5)) { L.stone = 2 + (a >> 1) + (n >> 2); L.fill = Math.max(L.fill, 4); } if ((a === 1 && n > 4) || (a >= 3 && n % 2 === 0)) { L.rise = Math.max(18, 28 - a * 2); L.riseN = 2 + a; L.stone = 0; if (L.gem) L.fill = 4; } if (!L.rows && !L.gem) L.rows = 6 + a * 2; Object.assign(L, EASE[i]); return L;
 }
-const PAR = '20,20,45,26,45,8,31,45,36,32,26,24,51,27,17,8,31,26,51,33,36,29,57,33,57,8,42,57,57,38,40,39,63,37,59,63,45,63,63,47,49,44,69,51,66,16,52,69,69,49,57,48,37,52,17,75,57,75,75,54'.split(',').map(Number);
+const PAR = '20,20,45,26,45,8,31,45,36,32,26,24,51,27,17,8,31,26,51,33,36,29,57,33,57,8,42,57,33,38,40,39,63,37,38,20,45,63,63,47,49,44,69,51,33,16,52,69,69,49,57,48,37,52,17,24,57,75,28,54'.split(',').map(Number);
 const fresh = () => { const k = ri(11); return k > 8 && rand() < 0.5 ? ri(9) : k; }, make = k => ({ k, p: SHAPES[k].map(q => q.slice()), x: k === 2 || k > 8 ? 4 : 3, y: -1 });
 const free_ = (p, x, y) => p.every(q => { const X = q[0] + x, Y = q[1] + y; return X >= 0 && X < C && Y < H_ && (Y < 0 || !grid[Y * C + X]); });
 let well = 4; // the gaps of the rows are near each other, so the player can dig down
