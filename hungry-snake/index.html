@@ -395,6 +395,7 @@ function iconButton(to, name, text, click, cls = '') { const b = el('button', 'i
 const sheets = {};
 function sheet(id, name, build) { // a wide panel. build(board, redraw) fills it each time that it opens
   const root = el('div', 'sheet', document.body); root.id = id; root.hidden = true; const board = el('div', 'board', root); board.setAttribute('role', 'dialog'); board.setAttribute('aria-label', name);
+  root.addEventListener('touchmove', e => e.stopPropagation(), { passive: true }); // the kit stops all other movement, but a panel can scroll
   const s = sheets[id] = { root, board, draw() { const y = root.scrollTop; board.textContent = ''; build(board, s); root.scrollTop = y; }, open() { s.draw(); root.hidden = false; root.scrollTop = 0; }, close() { root.hidden = true; if (G.closed) G.closed(id); } }; return s;
 }
 const closeSheets = () => { for (const k in sheets) sheets[k].root.hidden = true; };
