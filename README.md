@@ -43,7 +43,7 @@ The shelf saves the games on the tablet. After that, you can play the games with
 | Lights off | `lights-off/` | 1 |
 | Picture logic | `picture-logic/` | 1 |
 | Box pusher | `box-pusher/` | 1 |
-| Colour flood | `colour-flood/` | 1 |
+| Colour flood | `colour-flood/` | 1 or 2 |
 | Sand sort | `sand-sort/` | 1 |
 | Code breaker | `code-breaker/` | 1 or 2 |
 | Peg jump | `peg-jump/` | 1 |
